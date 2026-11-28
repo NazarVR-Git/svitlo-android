@@ -167,7 +167,8 @@ internal fun widgetContent(
     val nextRefresh = listOfNotNull(midnight.toInstant(), slotEnd,
         day?.checkedAt?.plusSeconds(3601), snapshot?.emergencyAt?.plusSeconds(3601))
         .filter { it > now }.minOrNull().takeIf { place.scheduleKey != null }
-    val name = listOfNotNull(place.displayName(language), place.group.takeIf { place.automaticLabel }).joinToString(" · ")
+    val name = listOfNotNull(place.displayName(language), place.group.takeIf { place.automaticLabel && !place.needsGroupReview })
+        .joinToString(" · ")
     return WidgetContent(name, status, detail, slots, minute.takeIf { slots.isNotEmpty() }, nextRefresh)
 }
 

@@ -30,7 +30,7 @@ class ScheduleScreenTest {
     fun scheduleDetailsShowTodaysIntervalsAndAnUnpublishedTomorrow() {
         val now = Instant.parse("2026-11-28T12:00:00Z")
         val date = now.atZone(KyivZone).toLocalDate()
-        val home = Place("home", "Дім", "dnipropetrovsk", "dtek-dnem", "8.1")
+        val home = Place("home", "Дім", "dnipropetrovsk", "dtek-dnem", null, testServiceAddress)
         val slots = completeDay(listOf(TimeSlot(600, 810, SlotKind.Off), TimeSlot(1140, 1350, SlotKind.Off)))!!
         val forecast = DayForecast(date, slots, false, ScheduleSource.Koly, now, now)
         val state = AppState(listOf(home), Language.Ukrainian, Appearance.Dark,

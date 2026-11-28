@@ -9,15 +9,20 @@ import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
 
+internal val testServiceAddress = ServiceAddress(
+    AddressOption(6, "Дніпро"), AddressOption(1576, "Яворницького"), AddressOption(86234, "100"),
+)
+
 class ScheduleParserTest {
     private val day = LocalDate.of(2026, 11, 28)
     private val now = Instant.parse("2026-11-28T12:15:00Z")
 
     @Test
-    fun dtekAddressCodesAreScopedToTheOperatorAndRequireConfirmationAfterRenumbering() {
+    fun dtekUsesSelectedBuildingsAndPreservesQueuesWhereTheyStillApply() {
         val operators = Regions.all.flatMap(Region::operators).associateBy(GridOperator::id)
         val dnipro = operators.getValue("dtek-dnem")
-        assertEquals((1..18).map { "$it.1" }, dnipro.groups)
+        assertTrue(dnipro.groups.isEmpty())
+        assertFalse(dnipro.allowsGroup("8.1"))
         assertFalse(dnipro.allowsGroup("1.2"))
         assertFalse(operators.getValue("dtek-kem").allowsGroup("6.2"))
         assertTrue(operators.getValue("dtek-krem").allowsGroup("6.2"))
@@ -29,9 +34,11 @@ class ScheduleParserTest {
         assertEquals("Днепропетровская обл.", place.displayName(Language.Russian))
         assertTrue(place.needsGroupReview)
         assertNull(place.scheduleKey)
-        assertNull(place.copy(group = "1.2", confirmedGroup = true).scheduleKey)
-        assertEquals("dnipropetrovsk/dtek-dnem/individual-2026-11/1.1", place.copy(confirmedGroup = true).scheduleKey)
-        assertFalse(place.copy(group = "8.1").needsGroupReview)
+        assertNull(place.copy(group = "8.1").scheduleKey)
+        assertEquals(testServiceAddress, ServiceAddress.decode(testServiceAddress.encode()))
+        val updated = place.copy(group = null, address = testServiceAddress)
+        assertEquals("dnipropetrovsk/dtek-dnem/address/6/1576/86234", updated.scheduleKey)
+        assertFalse(updated.needsGroupReview)
     }
 
     @Test

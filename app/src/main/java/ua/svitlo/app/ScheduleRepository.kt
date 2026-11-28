@@ -19,10 +19,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -30,14 +32,14 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val PulseApi = "https://svitlopulse.andrewboyko.name/api/v1"
 private const val KolyApi = "https://vkardin.github.io/koly/v1"
-private const val DniproYasno = "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/3/dsos/301/planned-outages"
+private const val YasnoApi = "https://app.yasno.ua/api/blackout-service/public/shutdowns"
 
 private class PublicJsonClient {
-    private data class CacheEntry(val result: JSONObject?, val etag: String?, val checkedAt: Instant)
+    private data class CacheEntry(val result: Any?, val etag: String?, val checkedAt: Instant)
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
-    suspend fun get(url: String): JSONObject? = locks.getOrPut(url) { Mutex() }.withLock {
+    suspend fun get(url: String): Any? = locks.getOrPut(url) { Mutex() }.withLock {
         val saved = cache[url]
         if (saved != null && Duration.between(saved.checkedAt, Instant.now()).seconds < 35) {
             return@withLock saved.result
@@ -53,7 +55,7 @@ private class PublicJsonClient {
             connection.connectTimeout = 5500
             connection.readTimeout = 6500
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "Svitlo/1.1.0 (Android)")
+            connection.setRequestProperty("User-Agent", "Svitlo/1.1.1 (Android)")
             saved?.etag?.let { connection.setRequestProperty("If-None-Match", it) }
             val checkedAt = Instant.now()
             when (val code = connection.responseCode) {
@@ -70,7 +72,9 @@ private class PublicJsonClient {
                         output.toString(Charsets.UTF_8.name())
                     }
                     val json = try {
-                        JSONObject(text)
+                        JSONTokener(text).nextValue().also {
+                            if (it !is JSONObject && it !is JSONArray) throw IOException("Invalid schedule JSON")
+                        }
                     } catch (error: org.json.JSONException) {
                         throw IOException("Invalid schedule JSON", error)
                     }
@@ -92,16 +96,13 @@ internal class ScheduleRepository {
     private val client = PublicJsonClient()
 
     private suspend fun read(url: String): HttpResult = try {
-        HttpResult(client.get(url))
+        HttpResult(client.get(url) as? JSONObject)
     } catch (_: IOException) {
         HttpResult(null, failed = true)
     }
 
     suspend fun lookupGroups(region: Region, operator: GridOperator): List<String> = coroutineScope {
-        if (operator.id == "dtek-dnem") {
-            val published = read(DniproYasno).body?.keys()?.asSequence()?.filter(operator::allowsGroup)?.toSet().orEmpty()
-            return@coroutineScope if (published.isEmpty()) operator.groups else operator.groups.filter { it in published }
-        }
+        if (operator.addressDirectory != null) return@coroutineScope emptyList()
         val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json").body } }
         val pulse = async {
             if (operator.pulseId == null) null else read("$PulseApi/oblasts/${region.pulseSlug}").body
@@ -119,26 +120,52 @@ internal class ScheduleRepository {
         )
     }
 
-    suspend fun load(place: Place, previous: ScheduleSnapshot?): ScheduleSnapshot = coroutineScope {
-        val group = place.group ?: return@coroutineScope ScheduleSnapshot()
-        if (place.needsGroupReview) return@coroutineScope ScheduleSnapshot()
-        val operator = place.operator
-        val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json") } }
-        if (operator.id == "dtek-dnem") {
-            val primary = read(DniproYasno)
-            val backup = mirror.await()
-            val now = Instant.now()
-            val mirrorOfCurrentFormat = backup?.body?.takeIf { snapshot ->
-                val queues = snapshot.optJSONArray("days").objects().flatMap {
-                    it.optJSONObject("groups")?.keys()?.asSequence()?.toList().orEmpty()
-                }
-                queues.any { it == "18.1" } && queues.all(operator::allowsGroup)
-            }
-            return@coroutineScope chooseSchedule(listOfNotNull(
-                primary.body?.let { ScheduleParser.yasno(it, group, now) },
-                mirrorOfCurrentFormat?.let { ScheduleParser.mirror(it, group) },
-            ), previous, now, primary.failed || backup?.failed == true)
+    suspend fun addresses(area: YasnoArea, field: AddressField, query: String, city: Int?, street: Int?): List<AddressOption>? {
+        val parameters = buildString {
+            append(area.parameters)
+            if (city != null) append("&cityId=$city")
+            if (street != null) append("&streetId=$street")
+            append("&query=").append(URLEncoder.encode(query, Charsets.UTF_8.name()))
         }
+        return try {
+            (client.get("$YasnoApi/addresses/v2/${field.endpoint}?$parameters") as? JSONArray).objects()
+                .mapNotNull { item ->
+                    val id = item.optInt("id").takeIf { it > 0 } ?: return@mapNotNull null
+                    val label = item.optString("value").takeIf(String::isNotBlank) ?: return@mapNotNull null
+                    AddressOption(id, label)
+                }.distinctBy(AddressOption::id)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private suspend fun loadAddress(area: YasnoArea, address: ServiceAddress, previous: ScheduleSnapshot?): ScheduleSnapshot = coroutineScope {
+        val path = buildString {
+            append("$YasnoApi/addresses/v2/group?").append(area.parameters)
+            address.city?.let { append("&cityId=${it.id}") }
+            append("&streetId=${address.street.id}&houseId=${address.house.id}")
+        }
+        val groupResponse = async { read(path) }
+        val published = async { read("$YasnoApi/${area.schedulePath}") }
+        val binding = groupResponse.await()
+        val group = binding.body?.optInt("group")?.takeIf { it > 0 }
+        val subgroup = binding.body?.optInt("subgroup")?.takeIf { it > 0 }
+        val schedule = published.await()
+        val now = Instant.now()
+        val parsed = if (group != null && subgroup != null) {
+            schedule.body?.let { ScheduleParser.yasno(it, "$group.$subgroup", now) }
+        } else null
+        val failed = binding.failed || schedule.failed
+        chooseSchedule(listOfNotNull(parsed), previous.takeIf { failed }, now, failed)
+    }
+
+    suspend fun load(place: Place, previous: ScheduleSnapshot?): ScheduleSnapshot = coroutineScope {
+        val operator = place.operator
+        operator.addressDirectory?.let { area ->
+            return@coroutineScope place.address?.let { loadAddress(area, it, previous) } ?: ScheduleSnapshot()
+        }
+        val group = place.group ?: return@coroutineScope ScheduleSnapshot()
+        val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json") } }
         val pulse = async { operator.pulseId?.let { read("$PulseApi/groups/$it/$group") } }
         val primary = mirror.await()
         val secondary = pulse.await()
@@ -188,7 +215,7 @@ internal class DeviceStore(context: Context) {
                 ?: return@mapNotNull null
             val id = item.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
             Place(id, item.optString("label"), region.id, operator.id,
-                item.optString("group").takeIf(ValidQueue::matches), item.optBoolean("confirmedGroup"))
+                item.optString("group").takeIf(ValidQueue::matches), ServiceAddress.decode(item.optJSONObject("address")))
         }.distinctBy { it.id }
     }.getOrDefault(emptyList())
 
@@ -201,7 +228,7 @@ internal class DeviceStore(context: Context) {
                 .put("region", place.regionId)
                 .put("operator", place.operatorId)
                 .put("group", place.group)
-                .put("confirmedGroup", place.confirmedGroup))
+                .put("address", place.address?.encode()))
         }
         prefs.edit().putString("places", array.toString()).apply()
     }
@@ -311,9 +338,12 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
 
     suspend fun groups(region: Region, operator: GridOperator) = ScheduleSync.groups(region, operator)
 
-    fun save(id: String?, label: String, region: Region, operator: GridOperator, group: String?): Place {
+    suspend fun addresses(area: YasnoArea, field: AddressField, query: String, city: Int?, street: Int?) =
+        ScheduleSync.addresses(area, field, query, city, street)
+
+    fun save(id: String?, label: String, region: Region, operator: GridOperator, group: String?, address: ServiceAddress?): Place {
         val valid = group?.takeIf(operator::allowsGroup)
-        val place = Place(id ?: UUID.randomUUID().toString(), label.trim(), region.id, operator.id, valid, confirmedGroup = valid != null)
+        val place = Place(id ?: UUID.randomUUID().toString(), label.trim(), region.id, operator.id, valid, address)
         val old = state.value.places.firstOrNull { it.id == place.id }
         val places = if (old == null) state.value.places + place else {
             state.value.places.map { if (it.id == place.id) place else it }
@@ -366,6 +396,9 @@ internal object ScheduleSync {
     private val locks = ConcurrentHashMap<String, Mutex>()
 
     suspend fun groups(region: Region, operator: GridOperator) = repository.lookupGroups(region, operator)
+
+    suspend fun addresses(area: YasnoArea, field: AddressField, query: String, city: Int?, street: Int?) =
+        repository.addresses(area, field, query, city, street)
 
     suspend fun refresh(context: Context, place: Place): ScheduleSnapshot? {
         val key = place.scheduleKey ?: return null

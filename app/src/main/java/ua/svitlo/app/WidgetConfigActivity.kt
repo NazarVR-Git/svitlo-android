@@ -272,7 +272,7 @@ private fun WidgetEditor(
 }
 
 private fun widgetAddress(place: Place, language: Language) =
-    listOfNotNull(place.displayName(language), place.group).joinToString(" · ")
+    listOfNotNull(place.displayName(language), place.group.takeUnless { place.needsGroupReview }).joinToString(" · ")
 
 @Composable
 private fun WidgetPreview(style: WidgetStyle, palette: WidgetPalette, content: WidgetContent) {

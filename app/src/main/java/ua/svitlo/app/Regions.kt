@@ -20,9 +20,13 @@ internal data class GridOperator(
     val pulseId: String? = id,
 ) {
     fun name(language: Language) = if (language == Language.English) english else ukrainian
-    val publishedCodesOnly get() = id == "dtek-dnem" || id == "dtek-kem"
+    val addressDirectory get() = when (id) {
+        "dtek-dnem" -> YasnoArea(3, 301, true)
+        "dtek-kem" -> YasnoArea(25, 902, false)
+        else -> null
+    }
 
-    fun allowsGroup(value: String) = ValidQueue.matches(value) && (!publishedCodesOnly || value in groups)
+    fun allowsGroup(value: String) = addressDirectory == null && ValidQueue.matches(value)
 }
 
 internal data class Region(
@@ -47,7 +51,6 @@ internal data class Region(
 
 internal object Regions {
     private val subgroups = (1..6).flatMap { listOf("$it.1", "$it.2") }
-    private fun numberedGroups(count: Int) = (1..count).map { "$it.1" }
 
     private fun operator(
         id: String,
@@ -62,7 +65,7 @@ internal object Regions {
     val all = listOf(
         Region("kyiv-city", "Київ", "Киев", "Kyiv City", listOf(
             operator("dtek-kem", "ДТЕК Київські електромережі", "DTEK Kyiv Electric Networks",
-                "https://www.dtek-kem.com.ua/ua/shutdowns", "kyiv-city", numberedGroups(60)),
+                "https://www.dtek-kem.com.ua/ua/shutdowns", "kyiv-city", groups = emptyList()),
         )),
         Region("vinnytsia", "Вінницька область", "Винницкая область", "Vinnytsia Oblast", listOf(
             operator("vinnytsiaoblenergo", "Вінницяобленерго", "Vinnytsiaoblenergo",
@@ -74,7 +77,7 @@ internal object Regions {
         )),
         Region("dnipropetrovsk", "Дніпропетровська область", "Днепропетровская область", "Dnipropetrovsk Oblast", listOf(
             operator("dtek-dnem", "ДТЕК Дніпровські електромережі", "DTEK Dnipro Electric Networks",
-                "https://www.dtek-dnem.com.ua/ua/shutdowns", "dnipropetrovsk", numberedGroups(18)),
+                "https://www.dtek-dnem.com.ua/ua/shutdowns", "dnipropetrovsk", groups = emptyList()),
             operator("cek", "Центральна енергетична компанія (ЦЕК)", "Central Energy Company (CEK)",
                 "https://cek.dp.ua/index.php/cpojivaham/vidkliuchennia.html", "dnipropetrovsk-cek",
                 pulseId = "cek-dnipro"),

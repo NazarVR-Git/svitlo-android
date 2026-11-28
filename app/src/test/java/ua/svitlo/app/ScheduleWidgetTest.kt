@@ -21,7 +21,7 @@ import java.time.Instant
 @Config(sdk = [35], qualifiers = "en-rUS-w393dp-h820dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScheduleWidgetTest {
-    private val home = Place("home", "", "dnipropetrovsk", "dtek-dnem", "8.1")
+    private val home = Place("home", "", "dnipropetrovsk", "dtek-dnem", null, testServiceAddress)
     private val now = Instant.parse("2026-11-28T12:00:00Z")
 
     @Test
@@ -49,7 +49,7 @@ class ScheduleWidgetTest {
         val compact = WidgetRuntime.views(context, 101, home, style, palette, content, 90f, 48f).apply(context, null)
         assertEquals(View.GONE, compact.findViewById<View>(R.id.widget_timeline).visibility)
         assertEquals(1, compact.findViewById<TextView>(R.id.widget_status).maxLines)
-        assertEquals("Dnipropetrovsk · 8.1", compact.findViewById<TextView>(R.id.widget_name).text.toString())
+        assertEquals("Яворницького 100 · Dnipropetrovsk", compact.findViewById<TextView>(R.id.widget_name).text.toString())
         val expanded = WidgetRuntime.views(context, 101, home, style, palette, content, 280f, 140f).apply(context, null)
         val timeline = expanded.findViewById<ImageView>(R.id.widget_timeline)
         assertEquals(View.VISIBLE, timeline.visibility)
