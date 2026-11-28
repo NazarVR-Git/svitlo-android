@@ -51,7 +51,10 @@ class ReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 if (intent.action == ReminderAction) ReminderRuntime.reconcile(app, rearm = true)
-                else ReminderRuntime.configure(app, rearm = true)
+                else {
+                    ReminderRuntime.configure(app, rearm = true)
+                    WidgetRuntime.refresh(app, rearm = true)
+                }
             } finally {
                 pending.finish()
             }
@@ -62,16 +65,21 @@ class ReminderReceiver : BroadcastReceiver() {
 class ScheduleUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val store = DeviceStore(applicationContext)
-        if (store.reminders().active && canPostReminders(applicationContext)) {
-            coroutineScope {
-                store.places().filter { it.scheduleKey != null }.distinctBy { it.scheduleKey }.map { place ->
-                    async { ScheduleSync.refresh(applicationContext, place) }
-                }.awaitAll()
-            }
+        coroutineScope {
+            backgroundPlaces(applicationContext, store).map { place ->
+                async { ScheduleSync.refresh(applicationContext, place) }
+            }.awaitAll()
         }
         ReminderRuntime.reconcile(applicationContext)
         return Result.success()
     }
+}
+
+private fun backgroundPlaces(context: Context, store: DeviceStore): List<Place> {
+    val saved = store.places()
+    val tracked = if (store.reminders().active && canPostReminders(context)) saved
+        else WidgetRuntime.trackedPlaces(context, saved)
+    return tracked.filter { it.scheduleKey != null }.distinctBy(Place::scheduleKey)
 }
 
 internal object ReminderRuntime {
@@ -80,8 +88,7 @@ internal object ReminderRuntime {
         val store = DeviceStore(context)
         val record = context.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
         val scheduled = record.getBoolean("backgroundRefresh", false)
-        val enabled = store.reminders().active && canPostReminders(context) &&
-            store.places().any { it.scheduleKey != null }
+        val enabled = backgroundPlaces(context, store).isNotEmpty()
         if (enabled && (!scheduled || rearm)) {
             val job = PeriodicWorkRequestBuilder<ScheduleUpdateWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -214,7 +221,7 @@ internal object ReminderRuntime {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, kind.channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${place.label} · $channelName")
+            .setContentTitle("${place.displayName(language)} · $channelName")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openPlace)

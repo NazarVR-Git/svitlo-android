@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val PulseApi = "https://svitlopulse.andrewboyko.name/api/v1"
 private const val KolyApi = "https://vkardin.github.io/koly/v1"
+private const val DniproYasno = "https://app.yasno.ua/api/blackout-service/public/shutdowns/regions/3/dsos/301/planned-outages"
 
 private class PublicJsonClient {
     private data class CacheEntry(val result: JSONObject?, val etag: String?, val checkedAt: Instant)
@@ -52,7 +53,7 @@ private class PublicJsonClient {
             connection.connectTimeout = 5500
             connection.readTimeout = 6500
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "Svitlo/1.0.0 (Android)")
+            connection.setRequestProperty("User-Agent", "Svitlo/1.1.0 (Android)")
             saved?.etag?.let { connection.setRequestProperty("If-None-Match", it) }
             val checkedAt = Instant.now()
             when (val code = connection.responseCode) {
@@ -97,6 +98,10 @@ internal class ScheduleRepository {
     }
 
     suspend fun lookupGroups(region: Region, operator: GridOperator): List<String> = coroutineScope {
+        if (operator.id == "dtek-dnem") {
+            val published = read(DniproYasno).body?.keys()?.asSequence()?.filter(operator::allowsGroup)?.toSet().orEmpty()
+            return@coroutineScope if (published.isEmpty()) operator.groups else operator.groups.filter { it in published }
+        }
         val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json").body } }
         val pulse = async {
             if (operator.pulseId == null) null else read("$PulseApi/oblasts/${region.pulseSlug}").body
@@ -107,7 +112,7 @@ internal class ScheduleRepository {
         val pulseGroups = pulse.await()?.optJSONArray("groups").objects().mapNotNull { group ->
             group.optString("group").takeIf { group.optString("operator_id") == operator.pulseId }
         }
-        val published = (mirrorGroups + pulseGroups).filter(ValidQueue::matches).distinct()
+        val published = (mirrorGroups + pulseGroups).filter(operator::allowsGroup).distinct()
         published.ifEmpty { operator.groups }.sortedWith(
             compareBy({ it.substringBefore('.').toIntOrNull() ?: 0 },
                 { it.substringAfter('.', "").toIntOrNull() ?: 0 }),
@@ -116,8 +121,24 @@ internal class ScheduleRepository {
 
     suspend fun load(place: Place, previous: ScheduleSnapshot?): ScheduleSnapshot = coroutineScope {
         val group = place.group ?: return@coroutineScope ScheduleSnapshot()
+        if (place.needsGroupReview) return@coroutineScope ScheduleSnapshot()
         val operator = place.operator
         val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json") } }
+        if (operator.id == "dtek-dnem") {
+            val primary = read(DniproYasno)
+            val backup = mirror.await()
+            val now = Instant.now()
+            val mirrorOfCurrentFormat = backup?.body?.takeIf { snapshot ->
+                val queues = snapshot.optJSONArray("days").objects().flatMap {
+                    it.optJSONObject("groups")?.keys()?.asSequence()?.toList().orEmpty()
+                }
+                queues.any { it == "18.1" } && queues.all(operator::allowsGroup)
+            }
+            return@coroutineScope chooseSchedule(listOfNotNull(
+                primary.body?.let { ScheduleParser.yasno(it, group, now) },
+                mirrorOfCurrentFormat?.let { ScheduleParser.mirror(it, group) },
+            ), previous, now, primary.failed || backup?.failed == true)
+        }
         val pulse = async { operator.pulseId?.let { read("$PulseApi/groups/$it/$group") } }
         val primary = mirror.await()
         val secondary = pulse.await()
@@ -166,8 +187,8 @@ internal class DeviceStore(context: Context) {
             val operator = region.operators.firstOrNull { it.id == item.optString("operator") }
                 ?: return@mapNotNull null
             val id = item.optString("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
-            val label = item.optString("label").takeIf(String::isNotBlank) ?: return@mapNotNull null
-            Place(id, label, region.id, operator.id, item.optString("group").takeIf(ValidQueue::matches))
+            Place(id, item.optString("label"), region.id, operator.id,
+                item.optString("group").takeIf(ValidQueue::matches), item.optBoolean("confirmedGroup"))
         }.distinctBy { it.id }
     }.getOrDefault(emptyList())
 
@@ -179,7 +200,8 @@ internal class DeviceStore(context: Context) {
                 .put("label", place.label)
                 .put("region", place.regionId)
                 .put("operator", place.operatorId)
-                .put("group", place.group))
+                .put("group", place.group)
+                .put("confirmedGroup", place.confirmedGroup))
         }
         prefs.edit().putString("places", array.toString()).apply()
     }
@@ -263,11 +285,13 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
     fun language(value: Language) {
         store.language(value)
         state.value = state.value.copy(language = value)
+        viewModelScope.launch(Dispatchers.IO) { WidgetRuntime.refresh(context) }
     }
 
     fun appearance(value: Appearance) {
         store.appearance(value)
         state.value = state.value.copy(appearance = value)
+        viewModelScope.launch(Dispatchers.IO) { WidgetRuntime.refresh(context) }
     }
 
     fun dockBlur(value: Boolean) {
@@ -288,7 +312,8 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
     suspend fun groups(region: Region, operator: GridOperator) = ScheduleSync.groups(region, operator)
 
     fun save(id: String?, label: String, region: Region, operator: GridOperator, group: String?): Place {
-        val place = Place(id ?: UUID.randomUUID().toString(), label.trim(), region.id, operator.id, group)
+        val valid = group?.takeIf(operator::allowsGroup)
+        val place = Place(id ?: UUID.randomUUID().toString(), label.trim(), region.id, operator.id, valid, confirmedGroup = valid != null)
         val old = state.value.places.firstOrNull { it.id == place.id }
         val places = if (old == null) state.value.places + place else {
             state.value.places.map { if (it.id == place.id) place else it }
@@ -306,7 +331,10 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
         unused?.let(store::forgetSchedule)
         val schedules = if (unused == null) state.value.schedules else state.value.schedules - unused
         state.value = state.value.copy(places = places, schedules = schedules)
-        if (store.reminders().active) reconcileReminders()
+        viewModelScope.launch(Dispatchers.IO) {
+            WidgetRuntime.refresh(context)
+            ReminderRuntime.configure(context)
+        }
     }
 
     fun refreshAll() {
@@ -350,6 +378,7 @@ internal object ScheduleSync {
                 if (current.isEmpty()) return@withLock null
                 store.schedule(key, after)
                 ReminderRuntime.onSchedule(context, key, before, after)
+                WidgetRuntime.refresh(context, key)
                 after
             }
         }

@@ -68,10 +68,12 @@ internal fun AddressForm(
     onBack: () -> Unit,
     onSaved: (Place) -> Unit,
 ) {
-    var alias by rememberSaveable(editing?.id) { mutableStateOf(editing?.label.orEmpty()) }
+    var alias by rememberSaveable(editing?.id) {
+        mutableStateOf(editing?.takeUnless { it.automaticLabel }?.label.orEmpty())
+    }
     var regionId by rememberSaveable(editing?.id) { mutableStateOf(editing?.regionId) }
     var operatorId by rememberSaveable(editing?.id) { mutableStateOf(editing?.operatorId) }
-    var group by rememberSaveable(editing?.id) { mutableStateOf(editing?.group) }
+    var group by rememberSaveable(editing?.id) { mutableStateOf(editing?.takeUnless { it.needsGroupReview }?.group) }
     var picker by rememberSaveable(editing?.id) { mutableStateOf<Picker?>(null) }
     var manual by rememberSaveable(editing?.id) { mutableStateOf(false) }
 
@@ -127,8 +129,11 @@ internal fun AddressForm(
                 FieldRow(stringResource(R.string.queue), group ?: stringResource(R.string.select_queue)) {
                     showPicker(Picker.Group)
                 }
-                operator.website?.let { url -> WebLink(stringResource(R.string.queue_lookup), url) }
-                Text(stringResource(R.string.queue_hint), style = MaterialTheme.typography.bodySmall,
+                operator.website?.let { url ->
+                    WebLink(stringResource(if (operator.publishedCodesOnly) R.string.address_schedule_lookup else R.string.queue_lookup), url)
+                }
+                Text(stringResource(if (operator.publishedCodesOnly) R.string.address_schedule_hint else R.string.queue_hint),
+                    style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp))
             }
             Spacer(Modifier.height(24.dp))
@@ -136,8 +141,7 @@ internal fun AddressForm(
                 onClick = {
                     if (region != null && operator != null) {
                         focus.clearFocus()
-                        onSaved(model.save(editing?.id, alias.trim().ifBlank { region.shortName(language) },
-                            region, operator, group))
+                        onSaved(model.save(editing?.id, alias, region, operator, group))
                     }
                 },
                 enabled = region != null && operator != null,
@@ -168,8 +172,9 @@ internal fun AddressForm(
                 }
                 Picker.Group -> ChoiceList(
                     title = stringResource(R.string.select_queue),
-                    choices = listOf("" to stringResource(R.string.no_queue),
-                        "manual" to stringResource(R.string.manual_queue)) +
+                    choices = listOf("" to stringResource(R.string.no_queue)) +
+                        if (operator?.publishedCodesOnly == true) publishedGroups.map { it to it }
+                        else listOf("manual" to stringResource(R.string.manual_queue)) +
                         publishedGroups.map { it to it },
                     selected = group.orEmpty(),
                 ) {

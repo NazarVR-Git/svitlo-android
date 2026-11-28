@@ -56,7 +56,7 @@ private fun regionAndQueue(place: Place, language: Language): String {
         "cek" -> if (language == Language.English) "CEK" else "ЦЕК"
         else -> null
     }
-    val group = place.group?.let { stringResource(R.string.queue_value, it) }
+    val group = place.group?.takeUnless { place.needsGroupReview }?.let { stringResource(R.string.queue_value, it) }
     return listOfNotNull(place.region.shortName(language), operator, group).joinToString(" · ")
 }
 
@@ -108,12 +108,7 @@ internal fun AddressesScreen(
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(place) }
                     .padding(top = 16.dp, bottom = 18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(place.label, style = MaterialTheme.typography.titleLarge,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(regionAndQueue(place, state.language), style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurfaceVariant)
-                        }
+                        PlaceHeading(place, state.language, Modifier.weight(1f))
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
                     }
                     Row(
@@ -170,18 +165,13 @@ internal fun DetailsScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 BackButton(onBack)
-                Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-                    Text(place.label, style = MaterialTheme.typography.headlineLarge, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(regionAndQueue(place, language), style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant)
-                }
+                PlaceHeading(place, language, Modifier.weight(1f).padding(vertical = 5.dp), detailed = true)
                 Box {
                     IconButton(onClick = { actions = true }) {
                         Icon(Icons.Outlined.MoreVert, stringResource(R.string.edit_address))
                     }
                     DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
-                        if (place.group != null) {
+                        if (place.scheduleKey != null) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.refresh)) },
                                 onClick = { actions = false; onRefresh() },
@@ -209,9 +199,10 @@ internal fun DetailsScreen(
                 }
             }
         }
-        if (place.group == null) {
+        if (place.scheduleKey == null) {
             item {
-                Text(stringResource(R.string.add_queue_prompt), color = colors.onSurfaceVariant)
+                Text(stringResource(if (place.needsGroupReview) R.string.group_review_hint else R.string.add_queue_prompt),
+                    color = colors.onSurfaceVariant)
                 LinkRow(stringResource(R.string.edit_address), onEdit)
             }
         } else {
@@ -258,7 +249,7 @@ internal fun DetailsScreen(
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            text = { Text(stringResource(R.string.delete_confirm, place.label)) },
+            text = { Text(stringResource(R.string.delete_confirm, place.displayName(language))) },
             confirmButton = {
                 TextButton(onClick = { confirmDelete = false; onDelete() }) {
                     Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
@@ -268,6 +259,27 @@ internal fun DetailsScreen(
                 TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+}
+
+@Composable
+private fun PlaceHeading(place: Place, language: Language, modifier: Modifier, detailed: Boolean = false) {
+    val headline = if (detailed) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge
+    val ink = MaterialTheme.colorScheme.onSurfaceVariant
+    if (place.automaticLabel) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(place.displayName(language), style = headline, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f))
+            place.group?.takeUnless { place.needsGroupReview }?.let {
+                Text(it, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)
+            }
+        }
+    } else {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(place.displayName(language), style = headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(regionAndQueue(place, language), style = MaterialTheme.typography.bodyMedium, color = ink,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 

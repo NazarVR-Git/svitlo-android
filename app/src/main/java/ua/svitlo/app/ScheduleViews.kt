@@ -1,5 +1,6 @@
 package ua.svitlo.app
 
+import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,43 +49,51 @@ internal fun statusLine(
     snapshot: ScheduleSnapshot?,
     pending: Boolean,
     now: Instant,
+): StatusLine = scheduleStatus(LocalContext.current, place, snapshot, pending, now)
+
+internal fun scheduleStatus(
+    context: Context,
+    place: Place,
+    snapshot: ScheduleSnapshot?,
+    pending: Boolean,
+    now: Instant,
 ): StatusLine {
-    if (place.group == null) return StatusLine(stringResource(R.string.status_no_group))
+    if (place.needsGroupReview) return StatusLine(context.getString(R.string.status_group_review))
+    if (place.group == null) return StatusLine(context.getString(R.string.status_no_group))
     if (snapshot?.hasEmergency(now) == true) {
-        return StatusLine(stringResource(R.string.emergency), stringResource(R.string.emergency_message), SlotKind.Off)
+        return StatusLine(context.getString(R.string.emergency), context.getString(R.string.emergency_message), SlotKind.Off)
     }
     val localNow = now.atZone(KyivZone)
     val day = snapshot?.forDate(localNow.toLocalDate())
     if (day == null) {
-        return StatusLine(stringResource(when {
+        return StatusLine(context.getString(when {
             pending -> R.string.status_pending
             snapshot?.failed == true -> R.string.status_error
             else -> R.string.status_no_data
         }))
     }
-    if (day.isStale(now)) return StatusLine(stringResource(R.string.stale_schedule))
-    if (day.noScheduledOutages) return StatusLine(stringResource(R.string.no_schedules), kind = SlotKind.On)
+    if (day.isStale(now)) return StatusLine(context.getString(R.string.stale_schedule))
+    if (day.noScheduledOutages) return StatusLine(context.getString(R.string.no_schedules), kind = SlotKind.On)
     val minute = localNow.minuteOfDay()
-    val slot = day.current(minute) ?: return StatusLine(stringResource(R.string.status_no_data))
+    val slot = day.current(minute) ?: return StatusLine(context.getString(R.string.status_no_data))
     val title = when (slot.kind) {
         SlotKind.On -> R.string.power_until
         SlotKind.Off -> R.string.outage_until
         SlotKind.Possible -> R.string.possible_until
-        SlotKind.Unknown -> return StatusLine(stringResource(R.string.status_no_data))
+        SlotKind.Unknown -> return StatusLine(context.getString(R.string.status_no_data))
     }
-    val remaining = durationText(slot.end - minute)
-    return StatusLine(stringResource(title, clockTime(slot.end)),
-        stringResource(R.string.planned_remaining, remaining), slot.kind)
+    val remaining = durationText(context, slot.end - minute)
+    return StatusLine(context.getString(title, clockTime(slot.end)),
+        context.getString(R.string.planned_remaining, remaining), slot.kind)
 }
 
-@Composable
-private fun durationText(minutes: Int): String {
+private fun durationText(context: Context, minutes: Int): String {
     val hours = minutes / 60
     val rest = minutes % 60
     return when {
-        hours == 0 -> stringResource(R.string.duration_minutes, rest)
-        rest == 0 -> stringResource(R.string.duration_hours, hours)
-        else -> stringResource(R.string.duration_hours_minutes, hours, rest)
+        hours == 0 -> context.getString(R.string.duration_minutes, rest)
+        rest == 0 -> context.getString(R.string.duration_hours, hours)
+        else -> context.getString(R.string.duration_hours_minutes, hours, rest)
     }
 }
 

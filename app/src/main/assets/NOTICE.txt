@@ -2,6 +2,9 @@ Svitlo — third-party notices
 
 Published schedules
 
+YASNO
+Public outage schedules for DTEK Dnipro Electric Networks: https://app.yasno.ua/blackout
+
 Koly Ye (Коли Є)
 Project and schedule schema: https://github.com/vkardin/koly
 Public feed: https://vkardin.github.io/koly/v1/index.json

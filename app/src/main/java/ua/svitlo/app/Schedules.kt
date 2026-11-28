@@ -20,10 +20,20 @@ internal data class Place(
     val regionId: String,
     val operatorId: String,
     val group: String?,
+    val confirmedGroup: Boolean = false,
 ) {
     val region get() = requireNotNull(Regions.find(regionId))
     val operator get() = region.operators.first { it.id == operatorId }
-    val scheduleKey get() = group?.let { "$regionId/$operatorId/$it" }
+    val needsGroupReview get() = group != null && (!operator.allowsGroup(group) ||
+        operatorId == "dtek-dnem" && !confirmedGroup && (group.substringBefore('.').toIntOrNull() ?: 0) in 1..6)
+    val scheduleKey: String? get() = group?.takeUnless { needsGroupReview }?.let {
+        if (operatorId == "dtek-dnem") "$regionId/$operatorId/individual-2026-11/$it"
+        else "$regionId/$operatorId/$it"
+    }
+    val automaticLabel get() = label.isBlank() || Language.entries.any { language ->
+        label == region.shortName(language) || label == region.name(language)
+    }
+    fun displayName(language: Language) = if (automaticLabel) region.shortName(language) else label
 }
 
 internal enum class SlotKind { On, Off, Possible, Unknown }
@@ -34,7 +44,7 @@ internal data class TimeSlot(val start: Int, val end: Int, val kind: SlotKind) {
     fun includes(minute: Int) = minute in start until end
 }
 
-internal enum class ScheduleSource { Koly, Pulse }
+internal enum class ScheduleSource { Koly, Pulse, Yasno }
 
 internal data class DayForecast(
     val date: LocalDate,
@@ -105,16 +115,16 @@ private fun kind(value: String): SlotKind? = when (value) {
     else -> null
 }
 
-internal fun completeDay(slots: List<TimeSlot>): List<TimeSlot>? {
+internal fun completeDay(slots: List<TimeSlot>, gap: SlotKind = SlotKind.On): List<TimeSlot>? {
     val result = mutableListOf<TimeSlot>()
     var cursor = 0
     for (slot in slots.sortedBy { it.start }) {
         if (slot.start < cursor) return null
-        if (slot.start > cursor) result.add(TimeSlot(cursor, slot.start, SlotKind.On))
+        if (slot.start > cursor) result.add(TimeSlot(cursor, slot.start, gap))
         result.add(slot)
         cursor = slot.end
     }
-    if (cursor < MinutesPerDay) result.add(TimeSlot(cursor, MinutesPerDay, SlotKind.On))
+    if (cursor < MinutesPerDay) result.add(TimeSlot(cursor, MinutesPerDay, gap))
     return buildList {
         for (slot in result) {
             if (lastOrNull()?.kind == slot.kind) {
@@ -128,6 +138,33 @@ internal fun completeDay(slots: List<TimeSlot>): List<TimeSlot>? {
 }
 
 internal object ScheduleParser {
+    fun yasno(root: JSONObject, group: String, checkedAt: Instant): SourceReading? {
+        val entry = root.optJSONObject(group) ?: return null
+        val updatedAt = parseTimestamp(entry.optString("updatedOn"))
+        val today = entry.optJSONObject("today")
+        val days = listOfNotNull(today, entry.optJSONObject("tomorrow")).mapNotNull { day ->
+            val date = parseTimestamp(day.optString("date"))?.atZone(KyivZone)?.toLocalDate() ?: return@mapNotNull null
+            if (day.optString("status") != "ScheduleApplies") return@mapNotNull null
+            val array = day.optJSONArray("slots") ?: return@mapNotNull null
+            val slots = array.objects().mapNotNull { slot ->
+                val start = slot.optInt("start", -1)
+                val end = slot.optInt("end", -1)
+                if (start !in 0 until end || end > MinutesPerDay) return@mapNotNull null
+                val kind = when (slot.optString("type")) {
+                    "NotPlanned" -> SlotKind.On
+                    "Definite" -> SlotKind.Off
+                    "Possible" -> SlotKind.Possible
+                    else -> SlotKind.Unknown
+                }
+                TimeSlot(start, end, kind)
+            }
+            if (slots.isEmpty() || slots.size != array.length()) return@mapNotNull null
+            val complete = completeDay(slots, SlotKind.Unknown) ?: return@mapNotNull null
+            DayForecast(date, complete, false, ScheduleSource.Yasno, updatedAt, checkedAt)
+        }
+        return SourceReading(checkedAt, days, today?.optString("status") == "EmergencyShutdowns", false)
+    }
+
     fun mirror(root: JSONObject, group: String): SourceReading? {
         val checkedAt = parseTimestamp(root.optString("fetchedAt")) ?: return null
         val updatedAt = parseTimestamp(root.optString("updatedAt"))

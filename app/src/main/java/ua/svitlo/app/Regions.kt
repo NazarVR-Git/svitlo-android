@@ -20,6 +20,9 @@ internal data class GridOperator(
     val pulseId: String? = id,
 ) {
     fun name(language: Language) = if (language == Language.English) english else ukrainian
+    val publishedCodesOnly get() = id == "dtek-dnem" || id == "dtek-kem"
+
+    fun allowsGroup(value: String) = ValidQueue.matches(value) && (!publishedCodesOnly || value in groups)
 }
 
 internal data class Region(

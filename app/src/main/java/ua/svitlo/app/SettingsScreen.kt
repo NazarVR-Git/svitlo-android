@@ -57,6 +57,7 @@ internal fun SettingsScreen(
     onRequestNotifications: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Page(bottom, header = { Heading(stringResource(R.string.settings)) }) {
         item {
             val themes = listOf(stringResource(R.string.theme_system), stringResource(R.string.theme_light),
@@ -84,6 +85,14 @@ internal fun SettingsScreen(
                             modifier = Modifier.size(20.dp))
                     }
                     HorizontalDivider(color = colors.outlineVariant)
+                }
+            }
+        }
+        item {
+            Column(Modifier.padding(top = 23.dp)) {
+                SectionTitle(stringResource(R.string.widgets))
+                LinkRow(stringResource(R.string.widget_manage)) {
+                    context.startActivity(widgetConfigIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             }
         }

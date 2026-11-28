@@ -14,6 +14,46 @@ class ScheduleParserTest {
     private val now = Instant.parse("2026-11-28T12:15:00Z")
 
     @Test
+    fun dtekAddressCodesAreScopedToTheOperatorAndRequireConfirmationAfterRenumbering() {
+        val operators = Regions.all.flatMap(Region::operators).associateBy(GridOperator::id)
+        val dnipro = operators.getValue("dtek-dnem")
+        assertEquals((1..18).map { "$it.1" }, dnipro.groups)
+        assertFalse(dnipro.allowsGroup("1.2"))
+        assertFalse(operators.getValue("dtek-kem").allowsGroup("6.2"))
+        assertTrue(operators.getValue("dtek-krem").allowsGroup("6.2"))
+        assertTrue(operators.getValue("dtek-oem").allowsGroup("6.2"))
+        assertTrue(operators.getValue("cek").allowsGroup("6.2"))
+
+        val place = Place("home", "Дніпропетровська обл.", "dnipropetrovsk", dnipro.id, "1.1")
+        assertTrue(place.automaticLabel)
+        assertEquals("Днепропетровская обл.", place.displayName(Language.Russian))
+        assertTrue(place.needsGroupReview)
+        assertNull(place.scheduleKey)
+        assertNull(place.copy(group = "1.2", confirmedGroup = true).scheduleKey)
+        assertEquals("dnipropetrovsk/dtek-dnem/individual-2026-11/1.1", place.copy(confirmedGroup = true).scheduleKey)
+        assertFalse(place.copy(group = "8.1").needsGroupReview)
+    }
+
+    @Test
+    fun yasnoKeepsUnspecifiedMinutesUnknownAndWaitsForTomorrow() {
+        val reading = requireNotNull(ScheduleParser.yasno(JSONObject("""
+            {"8.1":{"updatedOn":"2026-11-28T12:00:00Z",
+             "today":{"date":"2026-11-28T00:00:00+02:00","status":"ScheduleApplies",
+             "slots":[{"start":0,"end":420,"type":"NotPlanned"},{"start":420,"end":630,"type":"Definite"},
+                      {"start":645,"end":720,"type":"Possible"}]},
+             "tomorrow":{"date":"2026-11-29T00:00:00+02:00","status":"WaitingForSchedule","slots":[]}}}
+        """), "8.1", now))
+        val forecast = reading.forecasts.single()
+        assertEquals(day, forecast.date)
+        assertEquals(ScheduleSource.Yasno, forecast.source)
+        assertEquals(SlotKind.On, forecast.current(400)?.kind)
+        assertEquals(SlotKind.Off, forecast.current(600)?.kind)
+        assertEquals(SlotKind.Unknown, forecast.current(640)?.kind)
+        assertEquals(SlotKind.Possible, forecast.current(660)?.kind)
+        assertNull(chooseSchedule(listOf(reading), null, now, false).forDate(day.plusDays(1)))
+    }
+
+    @Test
     fun mirrorDistinguishesUnpublishedDayFromExplicitlyEmptyGroup() {
         val reading = requireNotNull(ScheduleParser.mirror(JSONObject("""
             {
