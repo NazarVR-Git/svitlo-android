@@ -53,7 +53,7 @@ private class PublicJsonClient {
             connection.connectTimeout = 5500
             connection.readTimeout = 6500
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "Svitlo/1.1.3 (Android)")
+            connection.setRequestProperty("User-Agent", "Svitlo/1.1.4 (Android)")
             saved?.etag?.let { connection.setRequestProperty("If-None-Match", it) }
             val checkedAt = Instant.now()
             when (val code = connection.responseCode) {

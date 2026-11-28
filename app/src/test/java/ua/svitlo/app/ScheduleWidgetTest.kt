@@ -2,6 +2,8 @@ package ua.svitlo.app
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
@@ -9,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -65,5 +68,32 @@ class ScheduleWidgetTest {
             expanded.draw(Canvas(image))
             File(output, "android-sage-widget.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
+    }
+
+    @Test
+    fun widgetCornersKeepTheSameRadiusWhenTheLauncherResizesTheView() {
+        val context = widgetContext(ApplicationProvider.getApplicationContext(), Language.English)
+        val style = WidgetStyle(tone = WidgetTone.Sage, opacity = 80)
+        val palette = style.tone.palette(context, Appearance.Light)
+        val content = widgetContent(context, Language.English, home, null, now)
+        val radius = context.resources.getDimensionPixelSize(R.dimen.widget_corner_radius)
+        val sizes = listOf(180 to 84, 640 to 232)
+        val topEdges = sizes.map { (width, height) ->
+            val widget = WidgetRuntime.views(context, 101, home, style, palette, content, 138f, 72f).apply(context, null)
+            val background = widget.findViewById<ImageView>(android.R.id.background)
+            assertTrue(background.drawable is GradientDrawable)
+            assertTrue(background.clipToOutline)
+            background.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            background.layout(0, 0, width, height)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            background.draw(Canvas(bitmap))
+            assertEquals(0, Color.alpha(bitmap.getPixel(0, 0)))
+            assertEquals(0, Color.alpha(bitmap.getPixel(width - 1, height - 1)))
+            assertEquals(Color.alpha(palette.surface(style.opacity)), Color.alpha(bitmap.getPixel(width / 2, height / 2)))
+            (0..radius).map { Color.alpha(bitmap.getPixel(it, 0)) }
+        }
+        assertEquals(topEdges.first(), topEdges.last())
+        assertTrue(topEdges.first().any { it in 1 until Color.alpha(palette.surface(style.opacity)) })
     }
 }

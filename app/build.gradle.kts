@@ -12,8 +12,8 @@ android {
         applicationId = "ua.svitlo.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.1.3"
+        versionCode = 8
+        versionName = "1.1.4"
         resourceConfigurations.addAll(listOf("uk", "ru", "en"))
     }
 

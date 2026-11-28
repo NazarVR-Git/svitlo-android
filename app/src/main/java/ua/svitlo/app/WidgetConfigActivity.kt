@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -285,7 +286,7 @@ private fun WidgetPreview(style: WidgetStyle, palette: WidgetPalette, content: W
     val ink = Color(palette.ink)
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp)) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(dimensionResource(R.dimen.widget_corner_radius)))
             .background(Color(palette.surface(style.opacity))).padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)) {
             if (style.showLabel) {

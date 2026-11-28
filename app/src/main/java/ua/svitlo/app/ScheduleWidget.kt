@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
 import java.util.Locale
-import kotlin.math.roundToInt
 
 internal enum class WidgetTone(val label: Int) {
     System(R.string.theme_system), Graphite(R.string.widget_graphite), Cream(R.string.widget_cream),
@@ -253,7 +252,8 @@ internal object WidgetRuntime {
         val showTimeline = layout != WidgetLayout.Compact && content.slots.isNotEmpty()
         val expanded = layout == WidgetLayout.Expanded
         return RemoteViews(context.packageName, R.layout.schedule_widget).apply {
-            setImageViewBitmap(R.id.widget_surface, surface(width, height, palette.surface(style.opacity)))
+            setInt(android.R.id.background, "setColorFilter", palette.background)
+            setInt(android.R.id.background, "setImageAlpha", Color.alpha(palette.surface(style.opacity)))
             setTextViewText(R.id.widget_name, content.name)
             setViewVisibility(R.id.widget_name, if (style.showLabel) View.VISIBLE else View.GONE)
             setTextViewText(R.id.widget_status, content.status.title)
@@ -278,16 +278,6 @@ internal object WidgetRuntime {
             setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, id, open,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
-    }
-
-    private fun surface(width: Float, height: Float, color: Int): Bitmap {
-        val scale = minOf(1f, 240f / width, 170f / height)
-        val bitmap = Bitmap.createBitmap((width * scale).roundToInt().coerceAtLeast(1),
-            (height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        val radius = 22f * scale
-        Canvas(bitmap).drawRoundRect(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), radius, radius,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color })
-        return bitmap
     }
 
     internal fun timeline(slots: List<TimeSlot>, cursor: Int?, palette: WidgetPalette): Bitmap {
