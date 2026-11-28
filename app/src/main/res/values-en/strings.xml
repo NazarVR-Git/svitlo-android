@@ -7,6 +7,7 @@
     <string name="settings">Settings</string>
     <string name="add_address">Add an address</string>
     <string name="edit_address">Edit address</string>
+    <string name="address_actions">Address actions</string>
     <string name="save_address">Save</string>
     <string name="back">Back</string>
     <string name="refresh">Refresh schedules</string>
@@ -106,7 +107,6 @@
     <string name="widget_description">Outage schedule for a saved address</string>
     <string name="widget_edit">Configure widget</string>
     <string name="widget_add">Add to Home screen</string>
-    <string name="widget_manage">Customize widgets</string>
     <string name="widget_choose_address">Choose an address</string>
     <string name="widget_empty">Save an address in the app first.</string>
     <string name="widget_existing">On the Home screen</string>

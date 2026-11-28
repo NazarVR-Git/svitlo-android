@@ -70,8 +70,8 @@ internal enum class WidgetLayout(val label: Int) {
 
     fun fit(width: Float, height: Float): WidgetLayout {
         val available = when {
-            width >= 150 && height >= 112 -> Expanded
-            width >= 125 && height >= 76 -> Standard
+            width >= 145 && height >= 98 -> Expanded
+            width >= 115 && height >= 62 -> Standard
             else -> Compact
         }
         return if (this == Auto || ordinal > available.ordinal) available else this
@@ -235,8 +235,8 @@ internal object WidgetRuntime {
         if (Build.VERSION.SDK_INT >= 31 && measured.isNotEmpty()) {
             return RemoteViews(measured.associateWith { render(it.width, it.height) })
         }
-        val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 138).coerceAtLeast(1).toFloat()
-        val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 76).coerceAtLeast(1).toFloat()
+        val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 115).coerceAtLeast(1).toFloat()
+        val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 62).coerceAtLeast(1).toFloat()
         val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minWidth.toInt()).toFloat()
         val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minHeight.toInt()).toFloat()
         return if (maxWidth > minWidth && maxHeight > minHeight) {
@@ -249,18 +249,19 @@ internal object WidgetRuntime {
         width: Float, height: Float,
     ): RemoteViews {
         val layout = style.layout.fit(width, height)
-        val tiny = height < 59 || width < 110
+        val tiny = height < 54 || width < 110
         val showTimeline = layout != WidgetLayout.Compact && content.slots.isNotEmpty()
         val expanded = layout == WidgetLayout.Expanded
         return RemoteViews(context.packageName, R.layout.schedule_widget).apply {
             setImageViewBitmap(R.id.widget_surface, surface(width, height, palette.surface(style.opacity)))
-            setTextViewText(R.id.widget_name, if (style.showLabel) content.name else "")
+            setTextViewText(R.id.widget_name, content.name)
+            setViewVisibility(R.id.widget_name, if (style.showLabel) View.VISIBLE else View.GONE)
             setTextViewText(R.id.widget_status, content.status.title)
             setTextViewText(R.id.widget_detail, content.detail)
             setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP,
                 if (tiny) 12f else if (layout == WidgetLayout.Compact) 14f else 16f)
             setInt(R.id.widget_status, "setMaxLines", if (tiny || showTimeline) 1 else 2)
-            for (view in listOf(R.id.widget_name, R.id.widget_status, R.id.widget_settings, R.id.widget_start,
+            for (view in listOf(R.id.widget_name, R.id.widget_status, R.id.widget_start,
                 R.id.widget_mid, R.id.widget_end, R.id.widget_detail)) setTextColor(view, palette.ink)
             setViewVisibility(R.id.widget_timeline, if (showTimeline) View.VISIBLE else View.GONE)
             setViewVisibility(R.id.widget_scale, if (expanded && showTimeline) View.VISIBLE else View.GONE)
@@ -269,7 +270,6 @@ internal object WidgetRuntime {
                 setImageViewBitmap(R.id.widget_timeline, timeline(content.slots, content.cursor, palette))
                 setContentDescription(R.id.widget_timeline, context.getString(R.string.chart_description))
             }
-            setContentDescription(R.id.widget_settings, context.getString(R.string.widget_edit))
             val open = Intent(context, MainActivity::class.java).apply {
                 data = Uri.parse("svitlo://widget/$id")
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -277,8 +277,6 @@ internal object WidgetRuntime {
             }
             setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, id, open,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            setOnClickPendingIntent(R.id.widget_settings, PendingIntent.getActivity(context, id,
-                widgetConfigIntent(context, id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
     }
 

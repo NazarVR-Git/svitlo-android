@@ -7,6 +7,7 @@ import android.view.View
 import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
@@ -57,5 +58,7 @@ class ScheduleScreenTest {
         }
         compose.onNodeWithText("Завтра").performClick()
         compose.onNodeWithText("Графік на завтра ще не опубліковано або він недоступний.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Дії з адресою").performClick()
+        compose.onNodeWithText("Віджети").assertIsDisplayed()
     }
 }

@@ -7,6 +7,7 @@
     <string name="settings">Настройки</string>
     <string name="add_address">Добавить адрес</string>
     <string name="edit_address">Изменить адрес</string>
+    <string name="address_actions">Действия с адресом</string>
     <string name="save_address">Сохранить</string>
     <string name="back">Назад</string>
     <string name="refresh">Обновить графики</string>
@@ -106,7 +107,6 @@
     <string name="widget_description">График отключений для сохранённого адреса</string>
     <string name="widget_edit">Настроить виджет</string>
     <string name="widget_add">Добавить на главный экран</string>
-    <string name="widget_manage">Настроить виджеты</string>
     <string name="widget_choose_address">Выберите адрес</string>
     <string name="widget_empty">Сначала сохраните адрес в приложении.</string>
     <string name="widget_existing">На главном экране</string>

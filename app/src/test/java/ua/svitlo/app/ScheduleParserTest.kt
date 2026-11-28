@@ -144,7 +144,7 @@ class ScheduleParserTest {
     @Test
     fun catalogHasAllTwentyFourOblastsAndKyiv() {
         assertEquals(25, Regions.all.map { it.id }.distinct().size)
-        assertTrue(Regions.find("kyiv-city")?.operators?.single()?.groups?.contains("60.1") == true)
+        assertEquals(YasnoArea(25, 902, false), Regions.find("kyiv-city")?.operators?.single()?.addressDirectory)
         assertEquals(2, Regions.find("dnipropetrovsk")?.operators?.size)
     }
 }

@@ -1,5 +1,6 @@
 package ua.svitlo.app
 
+import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -147,6 +149,7 @@ internal fun DetailsScreen(
     var actions by remember { mutableStateOf(false) }
     var confirmDelete by rememberSaveable(place.id) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val localNow = now.atZone(KyivZone)
     val date = localNow.toLocalDate().plusDays(if (tomorrow) 1 else 0)
     val forecast = snapshot?.forDate(date)
@@ -168,7 +171,7 @@ internal fun DetailsScreen(
                 PlaceHeading(place, language, Modifier.weight(1f).padding(vertical = 5.dp), detailed = true)
                 Box {
                     IconButton(onClick = { actions = true }) {
-                        Icon(Icons.Outlined.MoreVert, stringResource(R.string.edit_address))
+                        Icon(Icons.Outlined.MoreVert, stringResource(R.string.address_actions))
                     }
                     DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
                         if (place.scheduleKey != null) {
@@ -180,6 +183,11 @@ internal fun DetailsScreen(
                         }
                         DropdownMenuItem(text = { Text(stringResource(R.string.edit_address)) },
                             onClick = { actions = false; onEdit() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.widgets)) }, onClick = {
+                            actions = false
+                            context.startActivity(widgetConfigIntent(context, placeId = place.id)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        })
                         DropdownMenuItem(text = { Text(stringResource(R.string.delete_address)) },
                             onClick = { actions = false; confirmDelete = true })
                     }

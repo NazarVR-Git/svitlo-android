@@ -73,9 +73,11 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import kotlin.math.roundToInt
 
-internal fun widgetConfigIntent(context: Context, id: Int? = null) = Intent(context, WidgetConfigActivity::class.java).apply {
-    id?.let { putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, it) }
-}
+internal fun widgetConfigIntent(context: Context, id: Int? = null, placeId: String? = null) =
+    Intent(context, WidgetConfigActivity::class.java).apply {
+        id?.let { putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, it) }
+        placeId?.let { putExtra(NotificationPlace, it) }
+    }
 
 class WidgetConfigActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,7 +96,10 @@ class WidgetConfigActivity : ComponentActivity() {
         val places = device.places()
         val language = device.language()
         val appearance = device.appearance()
-        val initial = widgets.style(id)
+        val placeId = intent.getStringExtra(NotificationPlace)?.takeIf { requested -> places.any { it.id == requested } }
+        val initial = widgets.style(id).let { if (id == null && placeId != null) it.copy(placeId = placeId) else it }
+        val installed = if (id == null) widgets.ids().map { it to widgets.style(it).place(places) }
+            .filter { placeId == null || it.second?.id == placeId } else emptyList()
         val schedules = device.schedules(places)
         val canPin = widgets.manager.isRequestPinAppWidgetSupported
 
@@ -112,7 +117,7 @@ class WidgetConfigActivity : ComponentActivity() {
                 LocalConfiguration provides localized.resources.configuration) {
                 SvitloTheme(appearance) {
                     WidgetEditor(initial, id != null, places, language, appearance, schedules,
-                        installed = if (id == null) widgets.ids().map { it to widgets.style(it).place(places) } else emptyList(),
+                        installed = installed,
                         onBack = ::finish,
                         onEdit = { startActivity(widgetConfigIntent(this, it)) },
                         onPin = if (id == null && canPin) { style ->
@@ -281,17 +286,16 @@ private fun WidgetPreview(style: WidgetStyle, palette: WidgetPalette, content: W
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Color(palette.surface(style.opacity))).padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (style.showLabel) content.name else "", Modifier.weight(1f), color = ink,
+            .background(Color(palette.surface(style.opacity))).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            if (style.showLabel) {
+                Text(content.name, color = ink,
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("⋯", color = ink)
             }
             Text(content.status.title, color = ink, fontWeight = FontWeight.SemiBold)
             if (layout != WidgetLayout.Compact && content.slots.isNotEmpty()) {
                 val chart = remember(content, palette) { WidgetRuntime.timeline(content.slots, content.cursor, palette).asImageBitmap() }
-                Image(chart, stringResource(R.string.chart_description), Modifier.fillMaxWidth().height(11.dp),
+                Image(chart, stringResource(R.string.chart_description), Modifier.fillMaxWidth().height(8.dp),
                     contentScale = ContentScale.FillBounds)
                 if (layout == WidgetLayout.Expanded) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     for (time in listOf("00", "12", "24")) Text(time, color = ink, style = MaterialTheme.typography.labelMedium)
