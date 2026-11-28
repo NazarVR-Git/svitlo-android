@@ -56,11 +56,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
 
-private enum class Picker(val addressField: AddressField? = null) {
-    Region, Operator, Group, City(AddressField.City), Street(AddressField.Street), House(AddressField.House),
-}
+private enum class Picker { Region, Operator, Group }
 
 @Composable
 internal fun AddressForm(
@@ -77,30 +74,14 @@ internal fun AddressForm(
     var regionId by rememberSaveable(editing?.id) { mutableStateOf(editing?.regionId) }
     var operatorId by rememberSaveable(editing?.id) { mutableStateOf(editing?.operatorId) }
     var group by rememberSaveable(editing?.id) { mutableStateOf(editing?.takeUnless { it.needsGroupReview }?.group) }
-    var city by rememberSaveable(editing?.id) { mutableStateOf(editing?.address?.city?.encode()) }
-    var street by rememberSaveable(editing?.id) { mutableStateOf(editing?.address?.street?.encode()) }
-    var house by rememberSaveable(editing?.id) { mutableStateOf(editing?.address?.house?.encode()) }
     var picker by rememberSaveable(editing?.id) { mutableStateOf<Picker?>(null) }
     var manual by rememberSaveable(editing?.id) { mutableStateOf(false) }
 
     val region = Regions.find(regionId)
     val operator = region?.operators?.firstOrNull { it.id == operatorId }
-    val directory = operator?.addressDirectory
-    val cityOption = AddressOption.decode(city)
-    val streetOption = AddressOption.decode(street)
-    val houseOption = AddressOption.decode(house)
-    val address = if (streetOption != null && houseOption != null && (directory?.hasCities != true || cityOption != null)) {
-        ServiceAddress(cityOption, streetOption, houseOption)
-    } else null
-    fun resetAddress() {
-        city = null
-        street = null
-        house = null
-        group = null
-    }
     var publishedGroups by remember(regionId, operatorId) { mutableStateOf(operator?.groups.orEmpty()) }
     LaunchedEffect(regionId, operatorId) {
-        if (region != null && operator != null && directory == null) publishedGroups = model.groups(region, operator)
+        if (region != null && operator != null) publishedGroups = model.groups(region, operator)
     }
 
     val colors = MaterialTheme.colorScheme
@@ -145,24 +126,13 @@ internal fun AddressForm(
                 )
             }
             if (operator != null) {
-                if (directory == null) {
-                    FieldRow(stringResource(R.string.queue), group ?: stringResource(R.string.select_queue)) {
-                        showPicker(Picker.Group)
-                    }
-                } else {
-                    val placeholder = stringResource(R.string.address_choose)
-                    if (directory.hasCities) FieldRow(stringResource(R.string.address_city), cityOption?.label ?: placeholder) {
-                        showPicker(Picker.City)
-                    }
-                    FieldRow(stringResource(R.string.address_street), streetOption?.label ?: placeholder,
-                        onClick = if (!directory.hasCities || cityOption != null) ({ showPicker(Picker.Street) }) else null)
-                    FieldRow(stringResource(R.string.address_house), houseOption?.label ?: placeholder,
-                        onClick = if (streetOption != null) ({ showPicker(Picker.House) }) else null)
+                FieldRow(stringResource(R.string.queue), group ?: stringResource(R.string.select_queue)) {
+                    showPicker(Picker.Group)
                 }
                 operator.website?.let { url ->
-                    WebLink(stringResource(if (directory != null) R.string.address_schedule_lookup else R.string.queue_lookup), url)
+                    WebLink(stringResource(R.string.queue_lookup), url)
                 }
-                Text(stringResource(if (directory != null) R.string.address_schedule_hint else R.string.queue_hint),
+                Text(stringResource(R.string.queue_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 5.dp))
             }
@@ -171,7 +141,7 @@ internal fun AddressForm(
                 onClick = {
                     if (region != null && operator != null) {
                         focus.clearFocus()
-                        onSaved(model.save(editing?.id, alias, region, operator, group, address.takeIf { directory != null }))
+                        onSaved(model.save(editing?.id, alias, region, operator, group))
                     }
                 },
                 enabled = region != null && operator != null,
@@ -187,7 +157,7 @@ internal fun AddressForm(
                     if (it.id != regionId) {
                         regionId = it.id
                         operatorId = it.operators.singleOrNull()?.id
-                        resetAddress()
+                        group = null
                     }
                     picker = null
                 }
@@ -196,44 +166,20 @@ internal fun AddressForm(
                     choices = region?.operators.orEmpty().map { it.id to it.name(language) },
                     selected = operatorId,
                 ) {
-                    if (it != operatorId) resetAddress()
+                    if (it != operatorId) group = null
                     operatorId = it
                     picker = null
                 }
                 Picker.Group -> ChoiceList(
                     title = stringResource(R.string.select_queue),
                     choices = listOf("" to stringResource(R.string.no_queue)) +
-                        listOf("manual" to stringResource(R.string.manual_queue)) + publishedGroups.map { it to it },
+                        if (operator?.publishedCodesOnly == true) publishedGroups.map { it to it }
+                        else listOf("manual" to stringResource(R.string.manual_queue)) +
+                        publishedGroups.map { it to it },
                     selected = group.orEmpty(),
                 ) {
                     picker = null
                     if (it == "manual") manual = true else group = it.ifBlank { null }
-                }
-                Picker.City, Picker.Street, Picker.House -> if (directory != null) {
-                    val field = requireNotNull(active.addressField)
-                    val selected = when (field) {
-                        AddressField.City -> cityOption
-                        AddressField.Street -> streetOption
-                        AddressField.House -> houseOption
-                    }
-                    DirectoryPicker(field, selected?.id, search = { query ->
-                        model.addresses(directory, field, query, cityOption?.id.takeIf { field != AddressField.City },
-                            streetOption?.id.takeIf { field == AddressField.House })
-                    }) { item ->
-                        when (field) {
-                            AddressField.City -> if (cityOption?.id != item.id) {
-                                city = item.encode()
-                                street = null
-                                house = null
-                            }
-                            AddressField.Street -> if (streetOption?.id != item.id) {
-                                street = item.encode()
-                                house = null
-                            }
-                            AddressField.House -> house = item.encode()
-                        }
-                        picker = null
-                    }
                 }
             }
         }
@@ -242,45 +188,6 @@ internal fun AddressForm(
     if (manual) ManualGroupDialog(group, { manual = false }) {
         group = it
         manual = false
-    }
-}
-
-@Composable
-private fun DirectoryPicker(
-    field: AddressField, selected: Int?, search: suspend (String) -> List<AddressOption>?, onChoose: (AddressOption) -> Unit,
-) {
-    var query by rememberSaveable(field) { mutableStateOf("") }
-    val term = query.trim()
-    var results by remember(term) { mutableStateOf<List<AddressOption>?>(null) }
-    var fetched by remember(term) { mutableStateOf(false) }
-    LaunchedEffect(field, term) {
-        if (term.length >= field.minimumQuery) {
-            delay(280)
-            results = search(term)
-            fetched = true
-        }
-    }
-    Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(horizontal = 24.dp)) {
-        Text(stringResource(field.label), style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(query, { query = it.take(100) }, Modifier.fillMaxWidth().padding(top = 10.dp),
-            label = { Text(stringResource(field.label)) }, leadingIcon = { Icon(Icons.Outlined.Search, null) },
-            singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search))
-        val items = results.orEmpty()
-        if (items.isNotEmpty()) {
-            LazyColumn(contentPadding = PaddingValues(bottom = 18.dp)) {
-                items(items, key = { it.id }) { item -> ChoiceRow(item.label, item.id == selected) { onChoose(item) } }
-            }
-        } else {
-            val message = when {
-                term.length < field.minimumQuery -> if (field == AddressField.House) R.string.address_type_number
-                    else R.string.address_type_name
-                !fetched -> R.string.address_searching
-                results == null -> R.string.address_search_error
-                else -> R.string.nothing_found
-            }
-            Text(stringResource(message), modifier = Modifier.padding(vertical = 20.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 

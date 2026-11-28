@@ -10,7 +10,7 @@ import java.time.LocalDate
 class ReminderPlanTest {
     private val today = LocalDate.of(2026, 11, 28)
     private val now = Instant.parse("2026-11-28T12:00:00Z")
-    private val place = Place("home", "Дім", "dnipropetrovsk", "dtek-dnem", null, testServiceAddress)
+    private val place = Place("home", "Дім", "dnipropetrovsk", "dtek-dnem", "8.1")
     private val options = ReminderSettings(enabled = true)
 
     @Test

@@ -24,7 +24,7 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReminderRuntimeTest {
-    private val place = Place("home-test", "Дім", "dnipropetrovsk", "dtek-dnem", null, testServiceAddress)
+    private val place = Place("home-test", "Дім", "dnipropetrovsk", "dtek-dnem", "8.1")
     private lateinit var app: Application
     private lateinit var store: DeviceStore
 

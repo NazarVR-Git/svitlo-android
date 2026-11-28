@@ -59,7 +59,7 @@ internal fun scheduleStatus(
     now: Instant,
 ): StatusLine {
     if (place.needsGroupReview) return StatusLine(context.getString(R.string.status_group_review))
-    if (place.scheduleKey == null) return StatusLine(context.getString(R.string.status_no_group))
+    if (place.group == null) return StatusLine(context.getString(R.string.status_no_group))
     if (snapshot?.hasEmergency(now) == true) {
         return StatusLine(context.getString(R.string.emergency), context.getString(R.string.emergency_message), SlotKind.Off)
     }

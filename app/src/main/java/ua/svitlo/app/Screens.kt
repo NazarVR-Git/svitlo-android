@@ -59,7 +59,7 @@ private fun regionAndQueue(place: Place, language: Language): String {
         else -> null
     }
     val group = place.group?.takeUnless { place.needsGroupReview }?.let { stringResource(R.string.queue_value, it) }
-    return listOfNotNull(place.region.shortName(language), operator, place.address?.shortName ?: group).joinToString(" · ")
+    return listOfNotNull(place.region.shortName(language), operator, group).joinToString(" · ")
 }
 
 @Composable

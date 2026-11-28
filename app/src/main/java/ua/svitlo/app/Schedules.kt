@@ -20,20 +20,20 @@ internal data class Place(
     val regionId: String,
     val operatorId: String,
     val group: String?,
-    val address: ServiceAddress? = null,
+    val confirmedGroup: Boolean = false,
 ) {
     val region get() = requireNotNull(Regions.find(regionId))
     val operator get() = region.operators.first { it.id == operatorId }
-    val needsGroupReview get() = operator.addressDirectory != null && address == null
-    val scheduleKey: String? get() = if (operator.addressDirectory != null) {
-        address?.let { "$regionId/$operatorId/address/${it.key}" }
-    } else group?.let { "$regionId/$operatorId/$it" }
+    val needsGroupReview get() = group != null && (!operator.allowsGroup(group) ||
+        operatorId == "dtek-dnem" && !confirmedGroup && (group.substringBefore('.').toIntOrNull() ?: 0) in 1..6)
+    val scheduleKey: String? get() = group?.takeUnless { needsGroupReview }?.let {
+        if (operatorId == "dtek-dnem") "$regionId/$operatorId/individual-2026-11/$it"
+        else "$regionId/$operatorId/$it"
+    }
     val automaticLabel get() = label.isBlank() || Language.entries.any { language ->
         label == region.shortName(language) || label == region.name(language)
     }
-    fun displayName(language: Language) = if (automaticLabel) {
-        listOfNotNull(address?.shortName, region.shortName(language)).joinToString(" · ")
-    } else label
+    fun displayName(language: Language) = if (automaticLabel) region.shortName(language) else label
 }
 
 internal enum class SlotKind { On, Off, Possible, Unknown }
@@ -144,10 +144,7 @@ internal object ScheduleParser {
         val today = entry.optJSONObject("today")
         val days = listOfNotNull(today, entry.optJSONObject("tomorrow")).mapNotNull { day ->
             val date = parseTimestamp(day.optString("date"))?.atZone(KyivZone)?.toLocalDate() ?: return@mapNotNull null
-            val status = day.optString("status")
-            if (status == "NoOutages") return@mapNotNull DayForecast(date,
-                listOf(TimeSlot(0, MinutesPerDay, SlotKind.On)), true, ScheduleSource.Yasno, updatedAt, checkedAt)
-            if (status != "ScheduleApplies") return@mapNotNull null
+            if (day.optString("status") != "ScheduleApplies") return@mapNotNull null
             val array = day.optJSONArray("slots") ?: return@mapNotNull null
             val slots = array.objects().mapNotNull { slot ->
                 val start = slot.optInt("start", -1)
