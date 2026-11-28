@@ -1,0 +1,231 @@
+package ua.svitlo.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+internal const val NotificationPlace = "ua.svitlo.app.extra.PLACE"
+private const val ReminderAction = "ua.svitlo.app.action.REMINDER"
+private const val ScheduleWork = "svitlo-schedule-updates"
+
+internal fun canPostReminders(context: Context): Boolean =
+    (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+        == PackageManager.PERMISSION_GRANTED) && NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+internal fun canSchedulePrecisely(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                if (intent.action == ReminderAction) ReminderRuntime.reconcile(app, rearm = true)
+                else ReminderRuntime.configure(app, rearm = true)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+class ScheduleUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val store = DeviceStore(applicationContext)
+        if (store.reminders().active && canPostReminders(applicationContext)) {
+            coroutineScope {
+                store.places().filter { it.scheduleKey != null }.distinctBy { it.scheduleKey }.map { place ->
+                    async { ScheduleSync.refresh(applicationContext, place) }
+                }.awaitAll()
+            }
+        }
+        ReminderRuntime.reconcile(applicationContext)
+        return Result.success()
+    }
+}
+
+internal object ReminderRuntime {
+    @Synchronized
+    fun configure(context: Context, rearm: Boolean = false) {
+        val store = DeviceStore(context)
+        val record = context.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
+        val scheduled = record.getBoolean("backgroundRefresh", false)
+        val enabled = store.reminders().active && canPostReminders(context) &&
+            store.places().any { it.scheduleKey != null }
+        if (enabled && (!scheduled || rearm)) {
+            val job = PeriodicWorkRequestBuilder<ScheduleUpdateWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(ScheduleWork, ExistingPeriodicWorkPolicy.KEEP, job)
+            record.edit().putBoolean("backgroundRefresh", true).apply()
+        } else if (!enabled && scheduled) {
+            WorkManager.getInstance(context).cancelUniqueWork(ScheduleWork)
+            record.edit().remove("backgroundRefresh").apply()
+        }
+        reconcile(context, rearm)
+    }
+
+    @Synchronized
+    fun onSchedule(context: Context, key: String, before: ScheduleSnapshot?, after: ScheduleSnapshot) {
+        val store = DeviceStore(context)
+        val options = store.reminders()
+        if (!options.active || !canPostReminders(context)) return
+        val now = Instant.now()
+        if (options.scheduleChanges && scheduleHasChanged(before, after, now)) {
+            store.places().filter { it.scheduleKey == key }.forEach { place ->
+                post(context, store.language(), place, ReminderKind.Schedule, null, stale = false,
+                    emergency = after.hasEmergency(now))
+            }
+        }
+        if (options.timed) reconcile(context)
+    }
+
+    @Synchronized
+    fun reconcile(context: Context, rearm: Boolean = false) {
+        val record = context.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
+        val store = DeviceStore(context)
+        val options = store.reminders()
+        val scheduledTime = record.getLong("armedAt", 0L)
+        val enabled = options.timed && canPostReminders(context)
+        if (!enabled && scheduledTime == 0L && !rearm) return
+        val system = context.getSystemService(AlarmManager::class.java)
+        val pending = PendingIntent.getBroadcast(context, 0,
+            Intent(context, ReminderReceiver::class.java).setAction(ReminderAction), PendingIntent.FLAG_IMMUTABLE)
+        if (!enabled) {
+            system.cancel(pending)
+            record.edit().remove("armedAt").remove("exact").apply()
+            return
+        }
+
+        val now = Instant.now()
+        val cutoff = now.minus(ReminderHistoryLifetime).epochSecond
+        val previous = record.getStringSet("delivered", emptySet()).orEmpty()
+        val delivered = previous.filterTo(mutableSetOf()) { entry ->
+            (entry.substringAfterLast('|').toLongOrNull() ?: 0L) >= cutoff
+        }
+        val places = store.places()
+        val schedules = store.schedules(places)
+        val events = places.flatMap { place ->
+            schedules[place.scheduleKey]?.let { planReminders(place, it, options, now) }.orEmpty()
+        }.filterNot { it.id in delivered }
+
+        for (event in events.filter { it.trigger <= now }) {
+            if (post(context, store.language(), event.place, event.kind, event.at, event.stale)) {
+                delivered.add(event.id)
+            }
+        }
+
+        val nextTime = events.asSequence().filter { it.trigger > now }.minOfOrNull { it.trigger.toEpochMilli() }
+        val edit = record.edit()
+        if (delivered != previous) edit.putStringSet("delivered", delivered)
+        if (nextTime == null) {
+            if (scheduledTime != 0L || rearm) system.cancel(pending)
+            edit.remove("armedAt").remove("exact")
+        } else {
+            val exact = canSchedulePrecisely(context)
+            if (scheduledTime != nextTime || exact != record.getBoolean("exact", false) || rearm) {
+                val usedExact = arm(system, nextTime, pending, exact)
+                edit.putLong("armedAt", nextTime).putBoolean("exact", usedExact)
+            }
+        }
+        edit.apply()
+    }
+
+    @SuppressLint("ScheduleExactAlarm")
+    private fun arm(manager: AlarmManager, time: Long, intent: PendingIntent, exact: Boolean): Boolean {
+        if (exact) {
+            try {
+                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
+                return true
+            } catch (_: SecurityException) {
+                // Android can revoke access between the check and the scheduling call.
+            }
+        }
+        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
+        return false
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun post(
+        context: Context,
+        language: Language,
+        place: Place,
+        kind: ReminderKind,
+        time: Instant?,
+        stale: Boolean,
+        emergency: Boolean = false,
+    ): Boolean {
+        if (!canPostReminders(context)) return false
+        val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(language.tag)) }
+        val labels = context.createConfigurationContext(config)
+        val announcement = when (kind) {
+            ReminderKind.Schedule -> R.string.notify_schedule
+            ReminderKind.Outage -> R.string.notify_outage
+            ReminderKind.Restoration -> R.string.notify_restore
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val channelName = labels.getString(announcement)
+        manager.createNotificationChannel(NotificationChannel(kind.channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+        val text = if (time == null) {
+            if (emergency) labels.getString(R.string.emergency_message) else labels.getString(R.string.notification_changed_text)
+        } else {
+            val at = clockTime(time.atZone(KyivZone).minuteOfDay())
+            val planned = labels.getString(
+                if (kind == ReminderKind.Outage) R.string.notification_outage_at else R.string.notification_restored_at, at,
+            )
+            if (stale) "$planned · ${labels.getString(R.string.stale_schedule)}" else planned
+        }
+        val open = Intent(context, MainActivity::class.java).apply {
+            data = Uri.fromParts("svitlo", place.id, null)
+            putExtra(NotificationPlace, place.id)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val openPlace = PendingIntent.getActivity(context, 0, open,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(context, kind.channel)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("${place.label} · $channelName")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(openPlace)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .build()
+        return try {
+            manager.notify(place.id, kind.ordinal, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+}

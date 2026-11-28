@@ -1,0 +1,28 @@
+Svitlo — third-party notices
+
+Published schedules
+
+Koly Ye (Коли Є)
+Project and schedule schema: https://github.com/vkardin/koly
+Public feed: https://vkardin.github.io/koly/v1/index.json
+The project code is published under the MIT License.
+
+SvitloPulse
+Public API: https://svitlopulse.andrewboyko.name/api/
+Source operators and coverage: https://svitlopulse.andrewboyko.name/sources/
+
+Vinnytsia schedules from the Koly Ye feed may use data © Svitlobot.
+Source: https://github.com/Svitlobot-official/timetables
+License: https://creativecommons.org/licenses/by/4.0/
+Svitlo transforms the data into day timelines and local reminder times.
+
+AndroidX (including Jetpack Compose and WorkManager), Kotlin
+and kotlinx.coroutines are licensed under Apache License 2.0
+https://developer.android.com/jetpack/androidx
+https://github.com/JetBrains/kotlin
+https://github.com/Kotlin/kotlinx.coroutines
+
+Haze is licensed under Apache License 2.0
+https://github.com/chrisbanes/haze
+
+The text of Apache License 2.0 is bundled in licenses/Apache-2.0.txt.

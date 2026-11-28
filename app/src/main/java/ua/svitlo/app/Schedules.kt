@@ -1,0 +1,218 @@
+package ua.svitlo.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+internal val KyivZone: ZoneId = runCatching { ZoneId.of("Europe/Kyiv") }
+    .getOrElse { ZoneId.of("Europe/Kiev") }
+internal const val MinutesPerDay = 24 * 60
+private val FreshnessWindow = Duration.ofMinutes(60)
+
+internal data class Place(
+    val id: String,
+    val label: String,
+    val regionId: String,
+    val operatorId: String,
+    val group: String?,
+) {
+    val region get() = requireNotNull(Regions.find(regionId))
+    val operator get() = region.operators.first { it.id == operatorId }
+    val scheduleKey get() = group?.let { "$regionId/$operatorId/$it" }
+}
+
+internal enum class SlotKind { On, Off, Possible, Unknown }
+
+internal data class TimeSlot(val start: Int, val end: Int, val kind: SlotKind) {
+    init { require(start in 0 until end && end <= MinutesPerDay) }
+
+    fun includes(minute: Int) = minute in start until end
+}
+
+internal enum class ScheduleSource { Koly, Pulse }
+
+internal data class DayForecast(
+    val date: LocalDate,
+    val slots: List<TimeSlot>,
+    val noScheduledOutages: Boolean,
+    val source: ScheduleSource,
+    val updatedAt: Instant?,
+    val checkedAt: Instant,
+    val markedStale: Boolean = false,
+) {
+    fun isStale(now: Instant) =
+        markedStale || Duration.between(checkedAt, now) > FreshnessWindow
+
+    fun current(minute: Int) = slots.firstOrNull { it.includes(minute) }
+}
+
+internal data class ScheduleSnapshot(
+    val forecasts: List<DayForecast> = emptyList(),
+    val emergencyAt: Instant? = null,
+    val lastChecked: Instant? = null,
+    val failed: Boolean = false,
+) {
+    fun forDate(date: LocalDate) = forecasts.firstOrNull { it.date == date }
+
+    fun hasEmergency(now: Instant) =
+        emergencyAt?.let { Duration.between(it, now) <= FreshnessWindow } == true
+}
+
+internal data class SourceReading(
+    val checkedAt: Instant,
+    val forecasts: List<DayForecast>,
+    val emergency: Boolean,
+    val markedStale: Boolean,
+)
+
+internal fun ZonedDateTime.minuteOfDay() = hour * 60 + minute
+
+internal fun clockTime(minute: Int): String =
+    (minute / 60).toString().padStart(2, '0') + ":" + (minute % 60).toString().padStart(2, '0')
+
+internal fun parseClock(value: String): Int? {
+    if (value == "24:00") return MinutesPerDay
+    if (value.length != 5 || value[2] != ':') return null
+    val hour = value.substring(0, 2).toIntOrNull() ?: return null
+    val minute = value.substring(3).toIntOrNull() ?: return null
+    return (hour * 60 + minute).takeIf { hour in 0..23 && minute in 0..59 }
+}
+
+internal fun parseTimestamp(value: String?): Instant? {
+    if (value.isNullOrBlank()) return null
+    return runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+}
+
+internal fun parseDate(value: String): LocalDate? =
+    runCatching { LocalDate.parse(value) }.getOrNull()
+
+internal fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+internal fun JSONArray?.strings(): List<String> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull { opt(it) as? String }
+
+private fun kind(value: String): SlotKind? = when (value) {
+    "on" -> SlotKind.On
+    "off" -> SlotKind.Off
+    "maybe" -> SlotKind.Possible
+    "unknown" -> SlotKind.Unknown
+    else -> null
+}
+
+internal fun completeDay(slots: List<TimeSlot>): List<TimeSlot>? {
+    val result = mutableListOf<TimeSlot>()
+    var cursor = 0
+    for (slot in slots.sortedBy { it.start }) {
+        if (slot.start < cursor) return null
+        if (slot.start > cursor) result.add(TimeSlot(cursor, slot.start, SlotKind.On))
+        result.add(slot)
+        cursor = slot.end
+    }
+    if (cursor < MinutesPerDay) result.add(TimeSlot(cursor, MinutesPerDay, SlotKind.On))
+    return buildList {
+        for (slot in result) {
+            if (lastOrNull()?.kind == slot.kind) {
+                val previous = removeAt(lastIndex)
+                add(previous.copy(end = slot.end))
+            } else {
+                add(slot)
+            }
+        }
+    }
+}
+
+internal object ScheduleParser {
+    fun mirror(root: JSONObject, group: String): SourceReading? {
+        val checkedAt = parseTimestamp(root.optString("fetchedAt")) ?: return null
+        val updatedAt = parseTimestamp(root.optString("updatedAt"))
+        val status = root.optString("status")
+        if (status !in setOf("ok", "stale", "error", "no_schedules")) return null
+        val stale = status == "stale" || status == "error"
+        val days = root.optJSONArray("days").objects().mapNotNull { day ->
+            val date = parseDate(day.optString("date")) ?: return@mapNotNull null
+            val intervals = day.optJSONObject("groups")?.optJSONArray(group) ?: return@mapNotNull null
+            val slots = parseMirrorIntervals(intervals)?.let(::completeDay) ?: return@mapNotNull null
+            DayForecast(date, slots, status == "no_schedules" && intervals.length() == 0,
+                ScheduleSource.Koly, updatedAt, checkedAt, stale)
+        }
+        return SourceReading(checkedAt, days,
+            root.optJSONObject("emergency")?.optBoolean("active") == true, stale)
+    }
+
+    private fun parseMirrorIntervals(intervals: JSONArray): List<TimeSlot>? = buildList {
+        for (index in 0 until intervals.length()) {
+            val interval = intervals.optJSONObject(index) ?: return null
+            val start = parseClock(interval.optString("from")) ?: return null
+            val end = parseClock(interval.optString("to")) ?: return null
+            val kind = kind(interval.optString("type")) ?: return null
+            if (start >= end) return null
+            add(TimeSlot(start, end, kind))
+        }
+    }
+
+    fun pulse(root: JSONObject, group: String): SourceReading? {
+        if (root.optBoolean("demo")) return null
+        val entry = root.optJSONObject("group") ?: return null
+        if (entry.optString("group") != group) return null
+        val operator = root.optJSONObject("operator") ?: return null
+        val stamp = parseTimestamp(root.optString("at")) ?: return null
+        val updatedAt = parseTimestamp(operator.optString("updated_at"))
+        val stale = operator.optBoolean("stale", true)
+        val date = stamp.atZone(KyivZone).toLocalDate()
+        val status = entry.optString("plan_status")
+        val emergency = entry.optString("class") == "emergency" || status == "emergency"
+        val days = listOf("today" to date, "tomorrow" to date.plusDays(1)).mapNotNull { (field, day) ->
+            val intervals = entry.optJSONArray(field) ?: return@mapNotNull null
+            // Empty Pulse arrays may mean publication is pending, including for tomorrow.
+            if (intervals.length() == 0) return@mapNotNull null
+            val slots = parsePulseIntervals(intervals, day)?.let(::completeDay) ?: return@mapNotNull null
+            DayForecast(day, slots, false, ScheduleSource.Pulse, updatedAt, stamp, stale)
+        }
+        return SourceReading(stamp, days, emergency, stale)
+    }
+
+    private fun parsePulseIntervals(intervals: JSONArray, date: LocalDate): List<TimeSlot>? = buildList {
+        val dayStart = date.atStartOfDay(KyivZone).toInstant()
+        val dayEnd = date.plusDays(1).atStartOfDay(KyivZone).toInstant()
+        for (index in 0 until intervals.length()) {
+            val interval = intervals.optJSONObject(index) ?: return null
+            val start = parseTimestamp(interval.optString("start")) ?: return null
+            val end = parseTimestamp(interval.optString("end")) ?: return null
+            val kind = kind(interval.optString("kind")) ?: return null
+            if (start >= end || start >= dayEnd || end <= dayStart) return null
+            val localStart = if (start <= dayStart) 0 else start.atZone(KyivZone).minuteOfDay()
+            val localEnd = if (end >= dayEnd) MinutesPerDay else end.atZone(KyivZone).minuteOfDay()
+            if (localStart >= localEnd) return null
+            add(TimeSlot(localStart, localEnd, kind))
+        }
+    }
+}
+
+internal fun chooseSchedule(
+    readings: List<SourceReading>,
+    previous: ScheduleSnapshot?,
+    now: Instant,
+    networkFailure: Boolean,
+): ScheduleSnapshot {
+    val today = now.atZone(KyivZone).toLocalDate()
+    val candidates = readings.flatMap { it.forecasts }
+    val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
+        val options = candidates.filter { it.date == date }
+        options.firstOrNull { !it.isStale(now) }
+            ?: options.maxByOrNull { it.checkedAt }
+            ?: previous?.forDate(date)?.copy(markedStale = true)
+    }
+    val fresh = readings.filter { !it.markedStale && Duration.between(it.checkedAt, now) <= FreshnessWindow }
+    val emergency = fresh.filter { it.emergency }.maxOfOrNull { it.checkedAt }
+        ?: previous?.emergencyAt?.takeIf { fresh.isEmpty() }
+    return ScheduleSnapshot(days, emergency, readings.maxOfOrNull { it.checkedAt } ?: previous?.lastChecked,
+        failed = readings.isEmpty() && networkFailure)
+}
+
+internal val ValidQueue = Regex("[0-9]{1,3}(?:[.][0-9]{1,2})?")
