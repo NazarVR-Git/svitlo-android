@@ -80,14 +80,27 @@
     <string name="notify_outage">Когда отключат свет</string>
     <string name="notify_restore">Когда включат свет</string>
     <string name="notify_lead">Предупредить за %1$d мин</string>
-    <string name="notify_at_start">Предупредить в момент отключения</string>
+    <string name="notify_at_start">Предупредить в момент события</string>
     <string name="notify_planned">Время отключения и восстановления берётся из графика.</string>
     <string name="notify_permission">Разрешить уведомления в Android</string>
     <string name="exact_permission">Включить точные напоминания</string>
     <string name="exact_permission_hint">Без этого разрешения Android может задерживать напоминания.</string>
     <string name="notification_changed_text">Опубликован новый график или изменились часы отключений.</string>
-    <string name="notification_outage_at">По графику отключение в %1$s.</string>
-    <string name="notification_restored_at">По графику свет должен вернуться в %1$s.</string>
+    <string name="notification_event_time">В %1$s по графику</string>
+    <string name="notification_outage_due">Отключение по графику</string>
+    <string name="notification_restoration_due">Включение света по графику</string>
+    <plurals name="notification_outage_in">
+        <item quantity="one">Свет отключат через %d минуту</item>
+        <item quantity="few">Свет отключат через %d минуты</item>
+        <item quantity="many">Свет отключат через %d минут</item>
+        <item quantity="other">Свет отключат через %d минуты</item>
+    </plurals>
+    <plurals name="notification_restoration_in">
+        <item quantity="one">Свет включат через %d минуту</item>
+        <item quantity="few">Свет включат через %d минуты</item>
+        <item quantity="many">Свет включат через %d минут</item>
+        <item quantity="other">Свет включат через %d минуты</item>
+    </plurals>
     <string name="support_author">Поддержать автора</string>
     <string name="support_monobank">Открыть Банку monobank</string>
     <string name="status_group_review">Выберите актуальную группу</string>
@@ -97,6 +110,10 @@
     <string name="widget_description">График отключений для сохранённого адреса</string>
     <string name="widget_edit">Настроить виджет</string>
     <string name="widget_add">Добавить на главный экран</string>
+    <string name="widget_custom_color">Свой цвет</string>
+    <string name="widget_hue">Оттенок</string>
+    <string name="widget_color_choose">Выбрать цвет</string>
+    <string name="widget_done">Готово</string>
     <string name="widget_choose_address">Выберите адрес</string>
     <string name="widget_empty">Сначала сохраните адрес в приложении.</string>
     <string name="widget_existing">На главном экране</string>

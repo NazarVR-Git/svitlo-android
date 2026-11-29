@@ -83,8 +83,31 @@ class ReminderRuntimeTest {
         val notification = manager.getNotification(place.id, ReminderKind.Outage.ordinal)
         assertNotNull(notification)
         assertEquals(ReminderKind.Outage.channel, notification.channelId)
-        assertTrue(notification.extras.getString(Notification.EXTRA_TITLE).orEmpty().startsWith("Дім"))
+        assertTrue(notification.extras.getString(Notification.EXTRA_TITLE).orEmpty().startsWith("Світло вимкнуть через"))
+        assertEquals("Дім", notification.extras.getString(Notification.EXTRA_SUB_TEXT))
         val records = app.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
         assertEquals(1, records.getStringSet("delivered", emptySet())?.size)
+    }
+
+    @Test
+    fun restorationNotificationShowsActualMinutesAboveTheScheduledTime() {
+        store.language(Language.Russian)
+        store.reminders(store.reminders().copy(outage = false))
+        val now = Instant.parse("2026-11-28T20:15:02Z")
+        val day = DayForecast(now.atZone(KyivZone).toLocalDate(),
+            completeDay(listOf(TimeSlot(1200, 1350, SlotKind.Off)))!!,
+            false, ScheduleSource.Koly, now, now)
+        store.schedule(requireNotNull(place.scheduleKey), ScheduleSnapshot(listOf(day)))
+        val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val alarm = shadowOf(app.getSystemService(AlarmManager::class.java))
+
+        ReminderRuntime.reconcile(app, now = now.minusSeconds(3))
+        assertNull(notifications.getNotification(place.id, ReminderKind.Restoration.ordinal))
+        assertEquals(Instant.parse("2026-11-28T20:15:00Z").toEpochMilli(), alarm.peekNextScheduledAlarm()?.triggerAtMs)
+        ReminderRuntime.reconcile(app, now = now)
+        val notification = requireNotNull(notifications.getNotification(place.id, ReminderKind.Restoration.ordinal))
+        assertEquals("Свет включат через 15 минут", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("В 22:30 по графику", notification.extras.getString(Notification.EXTRA_TEXT))
+        assertNull(notifications.getNotification(place.id, ReminderKind.Outage.ordinal))
     }
 }

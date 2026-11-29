@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -118,7 +119,7 @@ internal object ReminderRuntime {
     }
 
     @Synchronized
-    fun reconcile(context: Context, rearm: Boolean = false) {
+    fun reconcile(context: Context, rearm: Boolean = false, now: Instant = Instant.now()) {
         val record = context.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
         val store = DeviceStore(context)
         val options = store.reminders()
@@ -134,7 +135,6 @@ internal object ReminderRuntime {
             return
         }
 
-        val now = Instant.now()
         val cutoff = now.minus(ReminderHistoryLifetime).epochSecond
         val previous = record.getStringSet("delivered", emptySet()).orEmpty()
         val delivered = previous.filterTo(mutableSetOf()) { entry ->
@@ -147,7 +147,7 @@ internal object ReminderRuntime {
         }.filterNot { it.id in delivered }
 
         for (event in events.filter { it.trigger <= now }) {
-            if (post(context, store.language(), event.place, event.kind, event.at, event.stale)) {
+            if (post(context, store.language(), event.place, event.kind, event.at, event.stale, now = now)) {
                 delivered.add(event.id)
             }
         }
@@ -191,6 +191,7 @@ internal object ReminderRuntime {
         time: Instant?,
         stale: Boolean,
         emergency: Boolean = false,
+        now: Instant = Instant.now(),
     ): Boolean {
         if (!canPostReminders(context)) return false
         val config = Configuration(context.resources.configuration).apply { setLocale(Locale.forLanguageTag(language.tag)) }
@@ -203,13 +204,19 @@ internal object ReminderRuntime {
         val manager = context.getSystemService(NotificationManager::class.java)
         val channelName = labels.getString(announcement)
         manager.createNotificationChannel(NotificationChannel(kind.channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
+        val placeName = place.displayName(language)
+        val title = if (time == null) "$placeName · $channelName" else {
+            if (time > now) {
+                val minutes = ((Duration.between(now, time).toMillis() + 59_999) / 60_000).toInt().coerceAtLeast(1)
+                val message = if (kind == ReminderKind.Outage) R.plurals.notification_outage_in else R.plurals.notification_restoration_in
+                labels.resources.getQuantityString(message, minutes, minutes)
+            } else labels.getString(if (kind == ReminderKind.Outage) R.string.notification_outage_due else R.string.notification_restoration_due)
+        }
         val text = if (time == null) {
             if (emergency) labels.getString(R.string.emergency_message) else labels.getString(R.string.notification_changed_text)
         } else {
             val at = clockTime(time.atZone(KyivZone).minuteOfDay())
-            val planned = labels.getString(
-                if (kind == ReminderKind.Outage) R.string.notification_outage_at else R.string.notification_restored_at, at,
-            )
+            val planned = labels.getString(R.string.notification_event_time, at)
             if (stale) "$planned · ${labels.getString(R.string.stale_schedule)}" else planned
         }
         val open = Intent(context, MainActivity::class.java).apply {
@@ -221,8 +228,9 @@ internal object ReminderRuntime {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, kind.channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${place.displayName(language)} · $channelName")
+            .setContentTitle(title)
             .setContentText(text)
+            .setSubText(placeName.takeIf { time != null })
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openPlace)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

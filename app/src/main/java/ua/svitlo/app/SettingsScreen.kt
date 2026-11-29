@@ -137,7 +137,7 @@ private fun NotificationSettings(
         HorizontalDivider(color = scheme.outlineVariant)
         var slider by remember(options.leadMinutes) { mutableFloatStateOf(options.leadMinutes.toFloat()) }
         val minutes = slider.roundToInt()
-        val enabled = options.enabled && options.outage
+        val enabled = options.timed
         val leadTitle = if (minutes == 0) stringResource(R.string.notify_at_start) else
             stringResource(R.string.notify_lead, minutes)
         Text(leadTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 15.dp),

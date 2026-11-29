@@ -33,7 +33,7 @@
             android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="2"
             android:fontFamily="sans-serif-medium" android:includeFontPadding="false"
             android:text="@string/widget_choose_address" android:textSize="16sp" android:textColor="#F1F3F0" />
-        <ImageView android:id="@+id/widget_timeline" android:layout_width="match_parent" android:layout_height="8dp"
+        <ImageView android:id="@+id/widget_timeline" android:layout_width="match_parent" android:layout_height="@dimen/widget_chart_height"
             android:layout_marginTop="4dp" android:scaleType="fitXY" android:visibility="gone" />
         <LinearLayout android:id="@+id/widget_scale" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="2dp" android:orientation="horizontal" android:visibility="gone">

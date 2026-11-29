@@ -80,14 +80,27 @@
     <string name="notify_outage">Коли вимкнуть світло</string>
     <string name="notify_restore">Коли ввімкнуть світло</string>
     <string name="notify_lead">Попередити за %1$d хв</string>
-    <string name="notify_at_start">Попередити в момент відключення</string>
+    <string name="notify_at_start">Попередити в момент події</string>
     <string name="notify_planned">Час відключення й відновлення береться з графіка.</string>
     <string name="notify_permission">Дозволити сповіщення в Android</string>
     <string name="exact_permission">Увімкнути точні нагадування</string>
     <string name="exact_permission_hint">Без цього дозволу Android може затримувати нагадування.</string>
     <string name="notification_changed_text">Опубліковано новий графік або змінено години відключень.</string>
-    <string name="notification_outage_at">За графіком відключення о %1$s.</string>
-    <string name="notification_restored_at">За графіком світло має повернутися о %1$s.</string>
+    <string name="notification_event_time">О %1$s за графіком</string>
+    <string name="notification_outage_due">Відключення за графіком</string>
+    <string name="notification_restoration_due">Відновлення світла за графіком</string>
+    <plurals name="notification_outage_in">
+        <item quantity="one">Світло вимкнуть через %d хвилину</item>
+        <item quantity="few">Світло вимкнуть через %d хвилини</item>
+        <item quantity="many">Світло вимкнуть через %d хвилин</item>
+        <item quantity="other">Світло вимкнуть через %d хвилини</item>
+    </plurals>
+    <plurals name="notification_restoration_in">
+        <item quantity="one">Світло ввімкнуть через %d хвилину</item>
+        <item quantity="few">Світло ввімкнуть через %d хвилини</item>
+        <item quantity="many">Світло ввімкнуть через %d хвилин</item>
+        <item quantity="other">Світло ввімкнуть через %d хвилини</item>
+    </plurals>
     <string name="support_author">Підтримати автора</string>
     <string name="support_monobank">Відкрити Банку monobank</string>
     <string name="status_group_review">Виберіть актуальну чергу</string>
@@ -97,6 +110,10 @@
     <string name="widget_description">Графік відключень для збереженої адреси</string>
     <string name="widget_edit">Налаштувати віджет</string>
     <string name="widget_add">Додати на головний екран</string>
+    <string name="widget_custom_color">Власний колір</string>
+    <string name="widget_hue">Відтінок</string>
+    <string name="widget_color_choose">Вибрати колір</string>
+    <string name="widget_done">Готово</string>
     <string name="widget_choose_address">Виберіть адресу</string>
     <string name="widget_empty">Спочатку збережіть адресу в застосунку.</string>
     <string name="widget_existing">На головному екрані</string>

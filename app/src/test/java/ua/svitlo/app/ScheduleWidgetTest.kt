@@ -3,6 +3,7 @@ package ua.svitlo.app
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.widget.ImageView
@@ -30,13 +31,19 @@ class ScheduleWidgetTest {
     @Test
     fun widgetPreferencesAreIndependentAndADeletedAddressIsNeverReassigned() {
         val store = WidgetStore(ApplicationProvider.getApplicationContext())
-        val custom = WidgetStyle(home.id, WidgetTone.Sage, 72, WidgetLayout.Expanded, false)
+        val custom = WidgetStyle(home.id, WidgetTone.Sage, 0, WidgetLayout.Expanded, false, parseWidgetColor("#FD9650"))
         store.save(101, custom)
         store.save(102, WidgetStyle(tone = WidgetTone.Blue))
         assertEquals(custom, store.style(101))
         assertEquals(WidgetTone.Blue, store.style(102).tone)
         assertEquals(home, store.style(101).place(listOf(home)))
         assertNull(store.style(101).place(listOf(home.copy(id = "other"))))
+        val palette = store.style(101).palette(ApplicationProvider.getApplicationContext(), Appearance.Dark)
+        assertEquals(Color.rgb(253, 150, 80), palette.background)
+        assertEquals(Color.BLACK, palette.ink)
+        assertEquals(0, Color.alpha(palette.surface(custom.opacity)))
+        assertNull(parseWidgetColor("#FD965"))
+        assertNull(parseWidgetColor("#GG0000"))
         store.remove(101)
         assertEquals(WidgetStyle(), store.style(101))
     }
@@ -57,6 +64,11 @@ class ScheduleWidgetTest {
         val timeline = expanded.findViewById<ImageView>(R.id.widget_timeline)
         assertEquals(View.VISIBLE, timeline.visibility)
         assertNotNull(timeline.drawable)
+        val chart = (timeline.drawable as BitmapDrawable).bitmap
+        assertEquals((260 * context.resources.displayMetrics.density).toInt(), chart.width)
+        assertEquals(context.resources.getDimensionPixelSize(R.dimen.widget_chart_height), chart.height)
+        assertEquals(0, Color.alpha(chart.getPixel(0, 0)))
+        assertEquals(palette.fill(SlotKind.On), chart.getPixel(chart.width / 4, chart.height / 2))
         assertEquals(View.VISIBLE, expanded.findViewById<View>(R.id.widget_scale).visibility)
         assertEquals(View.VISIBLE, expanded.findViewById<View>(R.id.widget_detail).visibility)
         assertEquals(Instant.parse("2026-11-28T13:00:01Z"), content.nextRefresh)

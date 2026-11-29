@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -102,7 +104,7 @@ class WidgetConfigActivity : ComponentActivity() {
         val installed = if (id == null) widgets.ids().map { it to widgets.style(it).place(places) }
             .filter { placeId == null || it.second?.id == placeId } else emptyList()
         val schedules = device.schedules(places)
-        val canPin = widgets.manager.isRequestPinAppWidgetSupported
+        val editing = id != null && (intent.action != AppWidgetManager.ACTION_APPWIDGET_CONFIGURE || widgets.hasStyle(id))
 
         setContent {
             val configuration = LocalConfiguration.current
@@ -117,20 +119,13 @@ class WidgetConfigActivity : ComponentActivity() {
             CompositionLocalProvider(LocalContext provides localized,
                 LocalConfiguration provides localized.resources.configuration) {
                 SvitloTheme(appearance) {
-                    WidgetEditor(initial, id != null, places, language, appearance, schedules,
+                    WidgetEditor(initial, editing, places, language, appearance, schedules,
                         installed = installed,
                         onBack = ::finish,
                         onEdit = { startActivity(widgetConfigIntent(this, it)) },
-                        onPin = if (id == null && canPin) { style ->
-                            widgets.save(null, style)
-                            val requested = runCatching { widgets.manager.requestPinAppWidget(widgets.component, null, null) }
-                                .getOrDefault(false)
-                            Toast.makeText(localized, if (requested) R.string.widget_pin_requested else R.string.widget_pin_tip,
-                                Toast.LENGTH_SHORT).show()
-                        } else null,
-                        onSave = { style ->
-                            widgets.save(id, style)
+                        onConfirm = { style ->
                             if (id != null) {
+                                widgets.save(id, style)
                                 // Update the host before returning the initial configuration result.
                                 lifecycleScope.launch {
                                     withContext(Dispatchers.IO) {
@@ -140,7 +135,14 @@ class WidgetConfigActivity : ComponentActivity() {
                                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
                                     finish()
                                 }
-                            } else finish()
+                                true
+                            } else {
+                                val requested = widgets.requestPin(this, style)
+                                if (!requested) widgets.save(null, style)
+                                Toast.makeText(localized, if (requested) R.string.widget_pin_requested else R.string.widget_pin_tip,
+                                    Toast.LENGTH_SHORT).show()
+                                false
+                            }
                         },
                     )
                 }
@@ -160,14 +162,14 @@ private fun WidgetEditor(
     installed: List<Pair<Int, Place?>>,
     onBack: () -> Unit,
     onEdit: (Int) -> Unit,
-    onPin: ((WidgetStyle) -> Unit)?,
-    onSave: (WidgetStyle) -> Unit,
+    onConfirm: (WidgetStyle) -> Boolean,
 ) {
     val context = LocalContext.current
     var encoded by rememberSaveable { mutableStateOf(initial.encode()) }
     val style = remember(encoded) { WidgetStyle.decode(encoded) }
     fun update(value: WidgetStyle) { encoded = value.encode() }
     var choosingAddress by rememberSaveable { mutableStateOf(false) }
+    var choosingColor by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val place = style.place(places)
     val preview = remember(context, place, schedules) {
@@ -182,7 +184,8 @@ private fun WidgetEditor(
                 Text(stringResource(if (editing) R.string.widget_edit else R.string.widgets),
                     style = MaterialTheme.typography.headlineMedium)
             }
-            WidgetPreview(style, style.tone.palette(context, appearance), preview)
+            val selectedPalette = style.palette(context, appearance)
+            WidgetPreview(style, selectedPalette, preview)
             if (places.isEmpty()) {
                 Text(stringResource(R.string.widget_empty), color = theme.onSurfaceVariant)
             } else {
@@ -197,12 +200,12 @@ private fun WidgetEditor(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             tones.forEach { tone ->
                                 val palette = tone.palette(context, appearance)
-                                val selected = tone == style.tone
+                                val selected = tone == style.tone && style.customColor == null
                                 val shape = RoundedCornerShape(16.dp)
                                 Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(shape)
                                     .background(Color(palette.background))
                                     .border(1.dp, if (selected) Color(palette.ink) else Color.Transparent, shape)
-                                    .selectable(selected, role = Role.RadioButton) { update(style.copy(tone = tone)) }
+                                    .selectable(selected, role = Role.RadioButton) { update(style.copy(tone = tone, customColor = null)) }
                                     .padding(5.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center) {
                                     Box(Modifier.size(21.dp), contentAlignment = Alignment.Center) {
@@ -216,11 +219,16 @@ private fun WidgetEditor(
                         }
                     }
                 }
+                OutlinedButton(onClick = { choosingColor = true }, modifier = Modifier.fillMaxWidth()) {
+                    if (style.customColor != null) Box(Modifier.padding(end = 8.dp).size(16.dp)
+                        .clip(CircleShape).background(Color(style.customColor)))
+                    Text(stringResource(R.string.widget_custom_color))
+                }
             }
             Column {
                 Text(stringResource(R.string.widget_opacity, style.opacity), style = MaterialTheme.typography.titleMedium)
                 Slider(style.opacity.toFloat(), { update(style.copy(opacity = it.roundToInt())) },
-                    valueRange = WidgetStyle.MinimumOpacity.toFloat()..100f, modifier = Modifier.fillMaxWidth())
+                    valueRange = 0f..100f, modifier = Modifier.fillMaxWidth())
             }
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(stringResource(R.string.widget_size), style = MaterialTheme.typography.titleMedium)
@@ -236,23 +244,16 @@ private fun WidgetEditor(
             }
             val chosen = style.copy(placeId = place?.id)
             Button(onClick = {
-                saving = true
-                onSave(chosen)
-            }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
-                Text(stringResource(R.string.save_address))
+                saving = onConfirm(chosen)
+            }, modifier = Modifier.fillMaxWidth(), enabled = !saving && place != null) {
+                Text(stringResource(if (editing) R.string.widget_done else R.string.widget_add))
             }
-            if (!editing) {
-                if (onPin != null) OutlinedButton(onClick = { onPin(chosen) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.widget_add))
-                }
-                else Text(stringResource(R.string.widget_pin_tip), color = theme.onSurfaceVariant)
-                if (installed.isNotEmpty()) {
-                    HorizontalDivider(color = theme.outlineVariant)
-                    Text(stringResource(R.string.widget_existing), style = MaterialTheme.typography.titleMedium)
-                    installed.sortedBy { it.first }.forEachIndexed { index, (id, selected) ->
-                        val name = selected?.let { widgetAddress(it, language) } ?: stringResource(R.string.widget_choose_address)
-                        LinkRow(stringResource(R.string.widget_current, index + 1, name)) { onEdit(id) }
-                    }
+            if (installed.isNotEmpty()) {
+                HorizontalDivider(color = theme.outlineVariant)
+                Text(stringResource(R.string.widget_existing), style = MaterialTheme.typography.titleMedium)
+                installed.sortedBy { it.first }.forEachIndexed { index, (id, selected) ->
+                    val name = selected?.let { widgetAddress(it, language) } ?: stringResource(R.string.widget_choose_address)
+                    LinkRow(stringResource(R.string.widget_current, index + 1, name)) { onEdit(id) }
                 }
             }
         }
@@ -275,6 +276,10 @@ private fun WidgetEditor(
         },
         confirmButton = { TextButton(onClick = { choosingAddress = false }) { Text(stringResource(android.R.string.cancel)) } },
     )
+    if (choosingColor) WidgetColorPicker(style.palette(context, appearance).background, { choosingColor = false }) { color ->
+        update(style.copy(customColor = color))
+        choosingColor = false
+    }
 }
 
 private fun widgetAddress(place: Place, language: Language) =
@@ -295,9 +300,17 @@ private fun WidgetPreview(style: WidgetStyle, palette: WidgetPalette, content: W
             }
             Text(content.status.title, color = ink, fontWeight = FontWeight.SemiBold)
             if (layout != WidgetLayout.Compact && content.slots.isNotEmpty()) {
-                val chart = remember(content, palette) { WidgetRuntime.timeline(content.slots, content.cursor, palette).asImageBitmap() }
-                Image(chart, stringResource(R.string.chart_description), Modifier.fillMaxWidth().height(8.dp),
-                    contentScale = ContentScale.FillBounds)
+                val height = dimensionResource(R.dimen.widget_chart_height)
+                val density = LocalDensity.current
+                BoxWithConstraints(Modifier.fillMaxWidth().height(height)) {
+                    val widthPx = with(density) { maxWidth.roundToPx() }
+                    val heightPx = with(density) { height.roundToPx() }
+                    val chart = remember(content, palette, widthPx, heightPx) {
+                        WidgetRuntime.timeline(content.slots, content.cursor, palette, widthPx, heightPx).asImageBitmap()
+                    }
+                    Image(chart, stringResource(R.string.chart_description), Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds)
+                }
                 if (layout == WidgetLayout.Expanded) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     for (time in listOf("00", "12", "24")) Text(time, color = ink, style = MaterialTheme.typography.labelMedium)
                 }

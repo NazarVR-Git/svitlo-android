@@ -50,6 +50,7 @@ internal fun planReminders(
 ): List<TimedReminder> {
     if (!settings.timed) return emptyList()
     val today = now.atZone(KyivZone).toLocalDate()
+    val leadSeconds = settings.leadMinutes.coerceIn(0, MaximumLeadMinutes) * 60L
     val emergencyDay = snapshot.emergencyAt?.atZone(KyivZone)?.toLocalDate()
     val slots = snapshot.forecasts.asSequence()
         .filter { it.date in today.minusDays(1)..today.plusDays(1) && it.date != emergencyDay }
@@ -71,11 +72,11 @@ internal fun planReminders(
             val followedByPower = next?.start == slot.end && next.kind == SlotKind.On
             val stale = slot.forecast.isStale(now)
             if (settings.outage && !continues && slot.start >= now.minusSeconds(600)) {
-                val trigger = slot.start.minusSeconds(settings.leadMinutes.coerceIn(0, MaximumLeadMinutes) * 60L)
+                val trigger = slot.start.minusSeconds(leadSeconds)
                 add(TimedReminder(place, ReminderKind.Outage, slot.start, trigger, stale))
             }
             if (settings.restoration && followedByPower && slot.end >= now.minusSeconds(900)) {
-                add(TimedReminder(place, ReminderKind.Restoration, slot.end, slot.end, stale))
+                add(TimedReminder(place, ReminderKind.Restoration, slot.end, slot.end.minusSeconds(leadSeconds), stale))
             }
         }
     }

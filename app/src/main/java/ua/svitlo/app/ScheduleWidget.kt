@@ -9,11 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,12 +24,15 @@ import android.widget.RemoteViews
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.time.Instant
 import java.util.Locale
+import java.util.UUID
+import kotlin.math.roundToInt
 
 internal enum class WidgetTone(val label: Int) {
     System(R.string.theme_system), Graphite(R.string.widget_graphite), Cream(R.string.widget_cream),
@@ -83,23 +86,29 @@ internal data class WidgetStyle(
     val opacity: Int = 100,
     val layout: WidgetLayout = WidgetLayout.Auto,
     val showLabel: Boolean = true,
+    val customColor: Int? = null,
 ) {
     fun place(places: List<Place>) = if (placeId == null) places.firstOrNull() else places.firstOrNull { it.id == placeId }
 
+    fun palette(context: Context, appearance: Appearance): WidgetPalette {
+        val color = customColor ?: return tone.palette(context, appearance)
+        val ink = if (ColorUtils.calculateLuminance(color) >= 0.179) Color.BLACK else Color.WHITE
+        return WidgetPalette(color, ink)
+    }
+
     fun encode() = JSONObject().put("place", placeId).put("tone", tone.name).put("opacity", opacity)
-        .put("layout", layout.name).put("showLabel", showLabel).toString()
+        .put("layout", layout.name).put("showLabel", showLabel).put("customColor", customColor).toString()
 
     companion object {
-        const val MinimumOpacity = 60
-
         fun decode(value: String): WidgetStyle {
             val json = JSONObject(value)
             return WidgetStyle(
                 json.optString("place").takeIf(String::isNotBlank),
                 WidgetTone.entries.firstOrNull { it.name == json.optString("tone") } ?: WidgetTone.System,
-                json.optInt("opacity", 100).coerceIn(MinimumOpacity, 100),
+                json.optInt("opacity", 100).coerceIn(0, 100),
                 WidgetLayout.entries.firstOrNull { it.name == json.optString("layout") } ?: WidgetLayout.Auto,
                 json.optBoolean("showLabel", true),
+                (json.opt("customColor") as? Number)?.toInt()?.or(0xFF000000.toInt()),
             )
         }
     }
@@ -111,6 +120,7 @@ internal class WidgetStore(context: Context) {
     val component = ComponentName(context, ScheduleWidgetProvider::class.java)
 
     fun ids(): IntArray = manager.getAppWidgetIds(component)
+    fun hasStyle(id: Int) = prefs.contains(key(id))
 
     private fun key(id: Int?) = id?.let { "widget/$it" } ?: "template"
 
@@ -118,16 +128,32 @@ internal class WidgetStore(context: Context) {
         runCatching { WidgetStyle.decode(it) }.getOrNull()
     } ?: if (id == null) WidgetStyle() else style()
 
-    fun save(id: Int?, style: WidgetStyle) = prefs.edit().putString(key(id), style.encode()).apply()
+    fun save(id: Int?, style: WidgetStyle) = synchronized(prefs) {
+        prefs.edit().putString(key(id), style.encode()).apply()
+    }
 
-    fun initialize(id: Int, places: List<Place>) {
-        if (!prefs.contains(key(id))) {
+    fun initialize(id: Int, places: List<Place>) = synchronized(prefs) {
+        if (!hasStyle(id)) {
             val defaults = style()
             save(id, defaults.copy(placeId = defaults.place(places)?.id))
         }
     }
 
-    fun remove(id: Int) = prefs.edit().remove(key(id)).apply()
+    fun remove(id: Int) = synchronized(prefs) { prefs.edit().remove(key(id)).apply() }
+
+    fun requestPin(context: Context, style: WidgetStyle): Boolean {
+        if (!manager.isRequestPinAppWidgetSupported) return false
+        val confirmation = Intent(context, ScheduleWidgetProvider::class.java).apply {
+            action = WidgetRuntime.PinAction
+            data = Uri.parse("svitlo://widget-pin/${UUID.randomUUID()}")
+            putExtra(WidgetRuntime.PinStyle, style.encode())
+        }
+        val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+        val callback = PendingIntent.getBroadcast(context, 0, confirmation, PendingIntent.FLAG_ONE_SHOT or mutable)
+        val requested = runCatching { manager.requestPinAppWidget(component, null, callback) }.getOrDefault(false)
+        if (!requested) callback.cancel()
+        return requested
+    }
 }
 
 internal data class WidgetContent(
@@ -173,6 +199,8 @@ internal fun widgetContent(
 
 internal object WidgetRuntime {
     const val RefreshAction = "ua.svitlo.app.action.REFRESH_WIDGET"
+    const val PinAction = "ua.svitlo.app.action.WIDGET_PINNED"
+    const val PinStyle = "widgetStyle"
 
     fun trackedPlaces(context: Context, places: List<Place>): List<Place> {
         val widgets = WidgetStore(context)
@@ -229,7 +257,7 @@ internal object WidgetRuntime {
         val sizes = if (Build.VERSION.SDK_INT >= 31)
             options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty() else emptyList()
         val measured = sizes.distinct().filter { it.width > 0 && it.height > 0 }.take(4)
-        val palette = style.tone.palette(context, appearance)
+        val palette = style.palette(context, appearance)
         fun render(width: Float, height: Float) = views(context, id, place, style, palette, content, width, height)
         if (Build.VERSION.SDK_INT >= 31 && measured.isNotEmpty()) {
             return RemoteViews(measured.associateWith { render(it.width, it.height) })
@@ -267,7 +295,10 @@ internal object WidgetRuntime {
             setViewVisibility(R.id.widget_scale, if (expanded && showTimeline) View.VISIBLE else View.GONE)
             setViewVisibility(R.id.widget_detail, if (expanded && content.detail != null) View.VISIBLE else View.GONE)
             if (showTimeline) {
-                setImageViewBitmap(R.id.widget_timeline, timeline(content.slots, content.cursor, palette))
+                val pixels = context.resources.displayMetrics.density * (width - 20)
+                val chartHeight = context.resources.getDimensionPixelSize(R.dimen.widget_chart_height)
+                setImageViewBitmap(R.id.widget_timeline, timeline(content.slots, content.cursor, palette,
+                    pixels.roundToInt(), chartHeight))
                 setContentDescription(R.id.widget_timeline, context.getString(R.string.chart_description))
             }
             val open = Intent(context, MainActivity::class.java).apply {
@@ -280,46 +311,66 @@ internal object WidgetRuntime {
         }
     }
 
-    internal fun timeline(slots: List<TimeSlot>, cursor: Int?, palette: WidgetPalette): Bitmap {
-        val width = 240f
-        val height = 12f
-        val bitmap = Bitmap.createBitmap(width.toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
+    internal fun timeline(slots: List<TimeSlot>, cursor: Int?, palette: WidgetPalette, pixelWidth: Int, pixelHeight: Int): Bitmap {
+        val width = pixelWidth.coerceIn(1, 1200).toFloat()
+        val height = pixelHeight.coerceIn(1, 48).toFloat()
+        val radius = height / 2
+        val segments = Bitmap.createBitmap(width.toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(segments)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        canvas.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, width, height), 5f, 5f, Path.Direction.CW) })
+        canvas.drawColor(palette.fill(SlotKind.Unknown))
         for (slot in slots) {
-            val start = width * slot.start / MinutesPerDay
-            val end = width * slot.end / MinutesPerDay
+            val start = (width * slot.start / MinutesPerDay).roundToInt().toFloat()
+            val end = (width * slot.end / MinutesPerDay).roundToInt().toFloat()
             paint.color = palette.fill(slot.kind)
             canvas.drawRect(start, 0f, end, height, paint)
             if (slot.kind == SlotKind.Off || slot.kind == SlotKind.Possible) {
                 canvas.save()
                 canvas.clipRect(start, 0f, end, height)
                 paint.color = 0x60352923
-                paint.strokeWidth = 1.3f
+                paint.strokeWidth = (height * 0.085f).coerceAtLeast(1f)
                 var x = start - height
                 while (x < end) {
                     canvas.drawLine(x, height, x + height, 0f, paint)
-                    x += 5f
+                    x += (height * 0.56f).coerceAtLeast(2f)
                 }
                 canvas.restore()
             }
         }
         cursor?.let {
-            val x = (width * it / MinutesPerDay).coerceIn(2f, width - 2f)
+            val margin = minOf(height / 5, width / 2)
+            val x = (width * it / MinutesPerDay).coerceIn(margin, width - margin).roundToInt().toFloat()
             paint.color = 0xFF231E1B.toInt()
-            canvas.drawRect(x - 1.5f, 0f, x + 1.5f, height, paint)
+            canvas.drawRect(x - height / 10, 0f, x + height / 10, height, paint)
             paint.color = Color.WHITE
-            canvas.drawRect(x - 0.6f, 0f, x + 0.6f, height, paint)
+            canvas.drawRect(x - height / 24, 0f, x + height / 24, height, paint)
         }
-        return bitmap
+        val rounded = Bitmap.createBitmap(width.toInt(), height.toInt(), Bitmap.Config.ARGB_8888)
+        paint.color = Color.WHITE
+        paint.shader = BitmapShader(segments, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        Canvas(rounded).drawRoundRect(0f, 0f, width, height, radius, radius, paint)
+        return rounded
     }
 }
 
 class ScheduleWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == WidgetRuntime.RefreshAction) runUpdate(context) { WidgetRuntime.refresh(it, rearm = true) }
-        else super.onReceive(context, intent)
+        when (intent.action) {
+            WidgetRuntime.RefreshAction -> runUpdate(context) { WidgetRuntime.refresh(it, rearm = true) }
+            WidgetRuntime.PinAction -> {
+                val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+                val widgets = WidgetStore(context)
+                val style = intent.getStringExtra(WidgetRuntime.PinStyle)?.let { runCatching { WidgetStyle.decode(it) }.getOrNull() }
+                if (style != null && id in widgets.ids()) {
+                    widgets.save(id, style)
+                    runUpdate(context) {
+                        WidgetRuntime.refresh(it)
+                        ReminderRuntime.configure(it)
+                    }
+                }
+            }
+            else -> super.onReceive(context, intent)
+        }
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = runUpdate(context) {

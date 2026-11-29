@@ -80,14 +80,23 @@
     <string name="notify_outage">When power goes off</string>
     <string name="notify_restore">When power comes back</string>
     <string name="notify_lead">Warn %1$d min before</string>
-    <string name="notify_at_start">Warn at outage start</string>
+    <string name="notify_at_start">Warn at the scheduled time</string>
     <string name="notify_planned">Outage and restoration times follow the schedule.</string>
     <string name="notify_permission">Allow notifications in Android</string>
     <string name="exact_permission">Enable exact reminders</string>
     <string name="exact_permission_hint">Android may delay reminders without this permission.</string>
     <string name="notification_changed_text">A new schedule was published or outage times changed.</string>
-    <string name="notification_outage_at">Outage scheduled for %1$s.</string>
-    <string name="notification_restored_at">Power is scheduled to return at %1$s.</string>
+    <string name="notification_event_time">At %1$s, according to the schedule</string>
+    <string name="notification_outage_due">Scheduled power outage</string>
+    <string name="notification_restoration_due">Scheduled power restoration</string>
+    <plurals name="notification_outage_in">
+        <item quantity="one">Power goes off in %d minute</item>
+        <item quantity="other">Power goes off in %d minutes</item>
+    </plurals>
+    <plurals name="notification_restoration_in">
+        <item quantity="one">Power returns in %d minute</item>
+        <item quantity="other">Power returns in %d minutes</item>
+    </plurals>
     <string name="support_author">Support the author</string>
     <string name="support_monobank">Open the monobank jar</string>
     <string name="status_group_review">Select a current group</string>
@@ -97,6 +106,10 @@
     <string name="widget_description">Outage schedule for a saved address</string>
     <string name="widget_edit">Configure widget</string>
     <string name="widget_add">Add to Home screen</string>
+    <string name="widget_custom_color">Custom color</string>
+    <string name="widget_hue">Hue</string>
+    <string name="widget_color_choose">Choose color</string>
+    <string name="widget_done">Done</string>
     <string name="widget_choose_address">Choose an address</string>
     <string name="widget_empty">Save an address in the app first.</string>
     <string name="widget_existing">On the Home screen</string>

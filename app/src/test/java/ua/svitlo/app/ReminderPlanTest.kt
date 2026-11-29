@@ -14,7 +14,7 @@ class ReminderPlanTest {
     private val options = ReminderSettings(enabled = true)
 
     @Test
-    fun warningUsesLeadTimeAndRestorationUsesScheduledEnd() {
+    fun outageAndRestorationBothUseTheConfiguredLeadTime() {
         val forecast = day(today, TimeSlot(900, 960, SlotKind.Off))
         val events = planReminders(place, ScheduleSnapshot(listOf(forecast)), options, now)
         val outage = events.first()
@@ -22,11 +22,13 @@ class ReminderPlanTest {
         assertEquals(ReminderKind.Outage, outage.kind)
         assertEquals(Instant.parse("2026-11-28T12:45:00Z"), outage.trigger)
         assertEquals(ReminderKind.Restoration, restoration.kind)
-        assertEquals(Instant.parse("2026-11-28T14:00:00Z"), restoration.trigger)
+        assertEquals(Instant.parse("2026-11-28T13:45:00Z"), restoration.trigger)
 
         val atStart = planReminders(place, ScheduleSnapshot(listOf(forecast)), options.copy(leadMinutes = 0), now)
         assertEquals(outage.at, atStart.first().trigger)
         assertEquals(outage.id, atStart.first().id)
+        assertEquals(restoration.at, atStart.last().trigger)
+        assertEquals(restoration.id, atStart.last().id)
     }
 
     @Test
@@ -37,7 +39,8 @@ class ReminderPlanTest {
         val both = planReminders(place, ScheduleSnapshot(listOf(first, second)), options, now)
         assertEquals(listOf(ReminderKind.Outage), singleDay.map { it.kind })
         assertEquals(listOf(ReminderKind.Outage, ReminderKind.Restoration), both.map { it.kind })
-        assertEquals(Instant.parse("2026-11-29T00:00:00Z"), both.last().trigger)
+        assertEquals(Instant.parse("2026-11-28T23:45:00Z"), both.last().trigger)
+        assertEquals(Instant.parse("2026-11-29T00:00:00Z"), both.last().at)
     }
 
     @Test
