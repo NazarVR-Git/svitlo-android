@@ -13,8 +13,9 @@ internal data class ReminderSettings(
     val outage: Boolean = true,
     val restoration: Boolean = true,
     val leadMinutes: Int = 15,
+    val tomorrowPublished: Boolean = false,
 ) {
-    val active get() = enabled && (scheduleChanges || outage || restoration)
+    val active get() = enabled && (scheduleChanges || outage || restoration || tomorrowPublished)
     val timed get() = enabled && (outage || restoration)
 }
 
@@ -22,7 +23,11 @@ internal enum class ReminderKind(val channel: String) {
     Schedule("schedule_changes"),
     Outage("outage_warning"),
     Restoration("restoration"),
+    TomorrowPublished("tomorrow_published"),
 }
+
+internal fun reminderId(place: Place, kind: ReminderKind, at: Instant) =
+    "${place.id}|${place.scheduleKey}|${kind.channel}|${at.epochSecond}"
 
 internal data class TimedReminder(
     val place: Place,
@@ -32,7 +37,7 @@ internal data class TimedReminder(
     val stale: Boolean,
 ) {
     // The event remains the same if the user moves the lead-time slider.
-    val id get() = "${place.id}|${place.scheduleKey}|${kind.channel}|${at.epochSecond}"
+    val id get() = reminderId(place, kind, at)
 }
 
 private data class DatedSlot(
@@ -94,9 +99,19 @@ internal fun scheduleHasChanged(before: ScheduleSnapshot?, after: ScheduleSnapsh
     if (before?.hasEmergency(now) == true && after.forDate(today)?.isStale(now) == false) return true
     return after.forecasts.any { day ->
         val old = before?.forDate(day.date)
-        day.date >= today && !day.isStale(now) && (old?.slots != day.slots ||
+        day.date >= today && (day.date == today || old?.hasPublishedHours() == true) &&
+            !day.isStale(now) && (old?.slots != day.slots ||
             old.noScheduledOutages != day.noScheduledOutages)
     }
 }
+
+internal fun tomorrowPublication(before: ScheduleSnapshot?, after: ScheduleSnapshot, now: Instant): LocalDate? {
+    if (before == null) return null
+    val tomorrow = now.atZone(KyivZone).toLocalDate().plusDays(1)
+    if (before.forDate(tomorrow)?.hasPublishedHours() == true) return null
+    return after.forDate(tomorrow)?.takeIf { !it.isStale(now) && it.hasPublishedHours() }?.date
+}
+
+private fun DayForecast.hasPublishedHours() = noScheduledOutages || slots.any { it.kind != SlotKind.Unknown }
 
 internal val ReminderHistoryLifetime: Duration = Duration.ofDays(3)

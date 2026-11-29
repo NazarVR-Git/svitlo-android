@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
@@ -104,18 +105,31 @@ internal object ReminderRuntime {
     }
 
     @Synchronized
-    fun onSchedule(context: Context, key: String, before: ScheduleSnapshot?, after: ScheduleSnapshot) {
+    fun onSchedule(context: Context, key: String, before: ScheduleSnapshot?, after: ScheduleSnapshot, now: Instant = Instant.now()) {
         val store = DeviceStore(context)
         val options = store.reminders()
         if (!options.active || !canPostReminders(context)) return
-        val now = Instant.now()
-        if (options.scheduleChanges && scheduleHasChanged(before, after, now)) {
-            store.places().filter { it.scheduleKey == key }.forEach { place ->
-                post(context, store.language(), place, ReminderKind.Schedule, null, stale = false,
-                    emergency = after.hasEmergency(now))
+        val tomorrow = if (options.tomorrowPublished) tomorrowPublication(before, after, now) else null
+        val changed = options.scheduleChanges && scheduleHasChanged(before, after, now)
+        if (tomorrow != null || changed) {
+            val places = store.places().filter { it.scheduleKey == key }
+            val language = store.language()
+            if (tomorrow != null) {
+                val record = context.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
+                val delivered = recentDeliveries(record, now)
+                val dayStart = tomorrow.atStartOfDay(KyivZone).toInstant()
+                val kind = ReminderKind.TomorrowPublished
+                for (place in places) {
+                    val id = reminderId(place, kind, dayStart)
+                    if (id !in delivered && post(context, language, place, kind, null, stale = false)) delivered.add(id)
+                }
+                record.edit().putStringSet("delivered", delivered).apply()
+            }
+            if (changed) places.forEach { place ->
+                post(context, language, place, ReminderKind.Schedule, null, stale = false, emergency = after.hasEmergency(now))
             }
         }
-        if (options.timed) reconcile(context)
+        if (options.timed) reconcile(context, now = now)
     }
 
     @Synchronized
@@ -135,11 +149,8 @@ internal object ReminderRuntime {
             return
         }
 
-        val cutoff = now.minus(ReminderHistoryLifetime).epochSecond
         val previous = record.getStringSet("delivered", emptySet()).orEmpty()
-        val delivered = previous.filterTo(mutableSetOf()) { entry ->
-            (entry.substringAfterLast('|').toLongOrNull() ?: 0L) >= cutoff
-        }
+        val delivered = recentDeliveries(record, now)
         val places = store.places()
         val schedules = store.schedules(places)
         val events = places.flatMap { place ->
@@ -166,6 +177,13 @@ internal object ReminderRuntime {
             }
         }
         edit.apply()
+    }
+
+    private fun recentDeliveries(record: SharedPreferences, now: Instant): MutableSet<String> {
+        val cutoff = now.minus(ReminderHistoryLifetime).epochSecond
+        return record.getStringSet("delivered", emptySet()).orEmpty().filterTo(mutableSetOf()) { entry ->
+            (entry.substringAfterLast('|').toLongOrNull() ?: 0L) >= cutoff
+        }
     }
 
     @SuppressLint("ScheduleExactAlarm")
@@ -200,19 +218,21 @@ internal object ReminderRuntime {
             ReminderKind.Schedule -> R.string.notify_schedule
             ReminderKind.Outage -> R.string.notify_outage
             ReminderKind.Restoration -> R.string.notify_restore
+            ReminderKind.TomorrowPublished -> R.string.notify_tomorrow
         }
         val manager = context.getSystemService(NotificationManager::class.java)
         val channelName = labels.getString(announcement)
         manager.createNotificationChannel(NotificationChannel(kind.channel, channelName, NotificationManager.IMPORTANCE_DEFAULT))
         val placeName = place.displayName(language)
-        val title = if (time == null) "$placeName · $channelName" else {
+        val title = if (kind == ReminderKind.TomorrowPublished) labels.getString(R.string.notification_tomorrow_title)
+        else if (time == null) "$placeName · $channelName" else {
             if (time > now) {
                 val minutes = ((Duration.between(now, time).toMillis() + 59_999) / 60_000).toInt().coerceAtLeast(1)
                 val message = if (kind == ReminderKind.Outage) R.plurals.notification_outage_in else R.plurals.notification_restoration_in
                 labels.resources.getQuantityString(message, minutes, minutes)
             } else labels.getString(if (kind == ReminderKind.Outage) R.string.notification_outage_due else R.string.notification_restoration_due)
         }
-        val text = if (time == null) {
+        val text = if (kind == ReminderKind.TomorrowPublished) placeName else if (time == null) {
             if (emergency) labels.getString(R.string.emergency_message) else labels.getString(R.string.notification_changed_text)
         } else {
             val at = clockTime(time.atZone(KyivZone).minuteOfDay())

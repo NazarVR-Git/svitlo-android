@@ -53,7 +53,7 @@ private class PublicJsonClient {
             connection.connectTimeout = 5500
             connection.readTimeout = 6500
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "Svitlo/1.2.0 (Android)")
+            connection.setRequestProperty("User-Agent", "Svitlo/1.2.1 (Android)")
             saved?.etag?.let { connection.setRequestProperty("If-None-Match", it) }
             val checkedAt = Instant.now()
             when (val code = connection.responseCode) {
@@ -170,6 +170,7 @@ internal class DeviceStore(context: Context) {
         outage = prefs.getBoolean("reminderOutage", true),
         restoration = prefs.getBoolean("reminderRestoration", true),
         leadMinutes = prefs.getInt("reminderLeadMinutes", 15).coerceIn(0, MaximumLeadMinutes),
+        tomorrowPublished = prefs.getBoolean("reminderTomorrowPublished", false),
     )
 
     fun language(value: Language) = prefs.edit().putString("language", value.tag).apply()
@@ -179,6 +180,7 @@ internal class DeviceStore(context: Context) {
         .putBoolean("reminderScheduleChanges", value.scheduleChanges)
         .putBoolean("reminderOutage", value.outage)
         .putBoolean("reminderRestoration", value.restoration)
+        .putBoolean("reminderTomorrowPublished", value.tomorrowPublished)
         .putInt("reminderLeadMinutes", value.leadMinutes).apply()
 
     fun places(): List<Place> = runCatching {

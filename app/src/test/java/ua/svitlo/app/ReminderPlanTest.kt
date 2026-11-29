@@ -2,6 +2,7 @@ package ua.svitlo.app
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -62,6 +63,30 @@ class ReminderPlanTest {
         assertFalse(scheduleHasChanged(baseline, ScheduleSnapshot(listOf(a.copy(checkedAt = now.plusSeconds(30)))), now))
         assertFalse(scheduleHasChanged(baseline, ScheduleSnapshot(listOf(b.copy(markedStale = true))), now))
         assertTrue(scheduleHasChanged(baseline, ScheduleSnapshot(listOf(b)), now))
+    }
+
+    @Test
+    fun tomorrowPublicationIgnoresStaleAndUnknownPlansAndKeepsLaterEditsSeparate() {
+        val tomorrow = today.plusDays(1)
+        val current = day(today, TimeSlot(900, 960, SlotKind.Off))
+        val next = current.copy(date = tomorrow)
+        val pending = ScheduleSnapshot(listOf(current))
+        val published = ScheduleSnapshot(listOf(current, next))
+        val stale = ScheduleSnapshot(listOf(current, next.copy(markedStale = true)))
+        val unknown = ScheduleSnapshot(listOf(current,
+            next.copy(slots = listOf(TimeSlot(0, MinutesPerDay, SlotKind.Unknown)))))
+        val edited = ScheduleSnapshot(listOf(current, day(tomorrow, TimeSlot(900, 1020, SlotKind.Off))))
+        val explicitNoOutages = ScheduleSnapshot(listOf(current, next.copy(noScheduledOutages = true,
+            slots = listOf(TimeSlot(0, MinutesPerDay, SlotKind.On)))))
+
+        assertNull(tomorrowPublication(null, published, now))
+        assertNull(tomorrowPublication(pending, stale, now))
+        assertNull(tomorrowPublication(pending, unknown, now))
+        assertEquals(tomorrow, tomorrowPublication(unknown, published, now))
+        assertEquals(tomorrow, tomorrowPublication(pending, explicitNoOutages, now))
+        assertNull(tomorrowPublication(published, edited, now))
+        assertTrue(scheduleHasChanged(published, edited, now))
+        assertFalse(scheduleHasChanged(pending, published, now))
     }
 
     private fun day(date: LocalDate, slot: TimeSlot) = DayForecast(date,

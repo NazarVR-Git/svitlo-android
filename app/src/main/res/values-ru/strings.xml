@@ -113,6 +113,9 @@
     <string name="widget_custom_color">Свой цвет</string>
     <string name="widget_hue">Оттенок</string>
     <string name="widget_color_choose">Выбрать цвет</string>
+    <string name="notify_tomorrow">График на завтра</string>
+    <string name="notify_tomorrow_hint">Когда впервые появляется график на завтра</string>
+    <string name="notification_tomorrow_title">График на завтра опубликован</string>
     <string name="widget_done">Готово</string>
     <string name="widget_choose_address">Выберите адрес</string>
     <string name="widget_empty">Сначала сохраните адрес в приложении.</string>

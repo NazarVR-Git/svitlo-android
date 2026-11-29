@@ -109,6 +109,9 @@
     <string name="widget_custom_color">Custom color</string>
     <string name="widget_hue">Hue</string>
     <string name="widget_color_choose">Choose color</string>
+    <string name="notify_tomorrow">Tomorrow’s schedule</string>
+    <string name="notify_tomorrow_hint">When tomorrow’s schedule is first published</string>
+    <string name="notification_tomorrow_title">Tomorrow’s schedule is out</string>
     <string name="widget_done">Done</string>
     <string name="widget_choose_address">Choose an address</string>
     <string name="widget_empty">Save an address in the app first.</string>

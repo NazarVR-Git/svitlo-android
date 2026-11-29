@@ -110,4 +110,36 @@ class ReminderRuntimeTest {
         assertEquals("В 22:30 по графику", notification.extras.getString(Notification.EXTRA_TEXT))
         assertNull(notifications.getNotification(place.id, ReminderKind.Outage.ordinal))
     }
+
+    @Test
+    fun tomorrowPublicationHasItsOwnSwitchAndIsDeliveredOncePerDate() {
+        val now = Instant.parse("2026-11-28T18:00:00Z")
+        val key = requireNotNull(place.scheduleKey)
+        val today = now.atZone(KyivZone).toLocalDate()
+        val hours = completeDay(listOf(TimeSlot(720, 780, SlotKind.Off)))!!
+        val day = DayForecast(today, hours, false, ScheduleSource.Koly, now, now)
+        val nextDay = day.copy(date = today.plusDays(1))
+        val baseline = ScheduleSnapshot(listOf(day))
+        val published = ScheduleSnapshot(listOf(day, nextDay))
+        val notifications = shadowOf(app.getSystemService(NotificationManager::class.java))
+        val notificationId = ReminderKind.TomorrowPublished.ordinal
+
+        assertFalse(store.reminders().tomorrowPublished)
+        store.reminders(store.reminders().copy(outage = false, restoration = false))
+        ReminderRuntime.onSchedule(app, key, baseline, published, now)
+        assertNull(notifications.getNotification(place.id, notificationId))
+        assertNull(notifications.getNotification(place.id, ReminderKind.Schedule.ordinal))
+
+        store.reminders(store.reminders().copy(scheduleChanges = false, tomorrowPublished = true))
+        assertTrue(store.reminders().active)
+        assertFalse(store.reminders().timed)
+        ReminderRuntime.onSchedule(app, key, baseline, published, now)
+        val notification = requireNotNull(notifications.getNotification(place.id, notificationId))
+        assertEquals(ReminderKind.TomorrowPublished.channel, notification.channelId)
+        assertEquals("Опубліковано графік на завтра", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Дім", notification.extras.getString(Notification.EXTRA_TEXT))
+        app.getSystemService(NotificationManager::class.java).cancel(place.id, notificationId)
+        ReminderRuntime.onSchedule(app, key, baseline, published, now.plusSeconds(30))
+        assertNull(notifications.getNotification(place.id, notificationId))
+    }
 }

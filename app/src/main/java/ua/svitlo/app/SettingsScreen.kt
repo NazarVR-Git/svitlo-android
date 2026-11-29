@@ -126,6 +126,12 @@ private fun NotificationSettings(
         )
         HorizontalDivider(color = scheme.outlineVariant)
         SettingSwitch(
+            stringResource(R.string.notify_tomorrow), options.enabled && options.tomorrowPublished,
+            { onChange(options.copy(tomorrowPublished = it)) }, enabled = options.enabled,
+            subtitle = stringResource(R.string.notify_tomorrow_hint),
+        )
+        HorizontalDivider(color = scheme.outlineVariant)
+        SettingSwitch(
             stringResource(R.string.notify_outage), options.enabled && options.outage,
             { onChange(options.copy(outage = it)) }, enabled = options.enabled,
         )
