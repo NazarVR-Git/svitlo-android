@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -177,7 +179,8 @@ private fun WidgetEditor(
     }
     val theme = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = theme.background) {
-        Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(18.dp),
+        Column(Modifier.safeDrawingPadding().wrapContentWidth().widthIn(max = 640.dp)
+            .fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BackButton(onBack)

@@ -1,6 +1,7 @@
 package ua.svitlo.app
 
 import android.content.Intent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -37,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -70,14 +75,16 @@ internal fun AddressesScreen(
     onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onOpen: (Place) -> Unit,
+    selectedId: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val lastCheck = state.schedules.values.mapNotNull { it.lastChecked }.maxOrNull()
     val localDate = now.atZone(KyivZone)
     Page(
         bottom = bottom,
+        maxWidth = 680.dp,
         header = {
-            Heading(stringResource(R.string.my_addresses)) {
+            Heading(stringResource(R.string.my_addresses), compact = selectedId != null) {
                 if (state.places.any { it.scheduleKey != null }) {
                     RefreshButton(state.pending.isNotEmpty(), onRefresh)
                 }
@@ -107,10 +114,16 @@ internal fun AddressesScreen(
                 val snapshot = state.schedule(place)
                 val status = statusLine(place, snapshot, place.scheduleKey in state.pending, now)
                 val plan = snapshot?.forDate(localDate.toLocalDate())
-                Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(place) }
-                    .padding(top = 16.dp, bottom = 18.dp)) {
+                val card = if (selectedId == null) Modifier.clickable(role = Role.Button) { onOpen(place) } else {
+                    val selected = place.id == selectedId
+                    Modifier.clip(RoundedCornerShape(16.dp))
+                        .background(if (selected) scheme.surfaceContainerHigh else Color.Transparent)
+                        .selectable(selected, role = Role.Tab) { onOpen(place) }
+                        .padding(horizontal = 12.dp)
+                }
+                Column(Modifier.fillMaxWidth().then(card).padding(top = 16.dp, bottom = 18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        PlaceHeading(place, state.language, Modifier.weight(1f))
+                        PlaceHeading(place, state.language, Modifier.weight(1f), subtitleLines = if (selectedId == null) 1 else 2)
                         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = scheme.onSurfaceVariant)
                     }
                     Row(
@@ -126,7 +139,8 @@ internal fun AddressesScreen(
                         Timeline(plan.slots, cursor, compact = true, Modifier.padding(top = 8.dp))
                     }
                 }
-                HorizontalDivider(color = scheme.outlineVariant)
+                if (selectedId == null) HorizontalDivider(color = scheme.outlineVariant)
+                else Spacer(Modifier.height(6.dp))
             }
         }
     }
@@ -140,7 +154,7 @@ internal fun DetailsScreen(
     language: Language,
     now: Instant,
     bottom: Dp,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
     onRefresh: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -160,14 +174,15 @@ internal fun DetailsScreen(
 
     Page(
         bottom = bottom,
+        maxWidth = 960.dp,
         header = {
             Row(
-                Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)
+                Modifier.fillMaxWidth().padding(start = if (onBack == null) 24.dp else 10.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)
                     .heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                BackButton(onBack)
+                if (onBack != null) BackButton(onBack)
                 PlaceHeading(place, language, Modifier.weight(1f).padding(vertical = 5.dp), detailed = true)
                 Box {
                     IconButton(onClick = { actions = true }) {
@@ -271,7 +286,7 @@ internal fun DetailsScreen(
 }
 
 @Composable
-private fun PlaceHeading(place: Place, language: Language, modifier: Modifier, detailed: Boolean = false) {
+private fun PlaceHeading(place: Place, language: Language, modifier: Modifier, detailed: Boolean = false, subtitleLines: Int = 1) {
     val headline = if (detailed) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     if (place.automaticLabel) {
@@ -286,7 +301,7 @@ private fun PlaceHeading(place: Place, language: Language, modifier: Modifier, d
         Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(place.displayName(language), style = headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(regionAndQueue(place, language), style = MaterialTheme.typography.bodyMedium, color = ink,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }

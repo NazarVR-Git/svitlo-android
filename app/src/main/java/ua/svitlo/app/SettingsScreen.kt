@@ -55,10 +55,11 @@ internal fun SettingsScreen(
     model: SvitloModel,
     access: ReminderAccess,
     onRequestNotifications: () -> Unit,
+    twoColumns: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    Page(bottom, header = { Heading(stringResource(R.string.settings)) }) {
-        item {
+    val appearance: @Composable () -> Unit = {
+        Column {
             val themes = listOf(stringResource(R.string.theme_system), stringResource(R.string.theme_light),
                 stringResource(R.string.theme_dark))
             SectionTitle(stringResource(R.string.theme))
@@ -67,31 +68,49 @@ internal fun SettingsScreen(
             SettingSwitch(stringResource(R.string.dock_blur), state.dockBlur, model::dockBlur)
             HorizontalDivider(color = colors.outlineVariant)
         }
-        item {
-            NotificationSettings(state.reminders, access, model::reminders, onRequestNotifications)
+    }
+    val languages: @Composable () -> Unit = {
+        Column(Modifier.padding(top = 22.dp).selectableGroup()) {
+            SectionTitle(stringResource(R.string.language))
+            Language.entries.forEach { language ->
+                val selected = language == state.language
+                Row(Modifier.fillMaxWidth().heightIn(min = 51.dp)
+                    .selectable(selected, role = Role.RadioButton, onClick = { model.language(language) })
+                    .padding(horizontal = 3.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(language.label, modifier = Modifier.weight(1f))
+                    if (selected) Icon(Icons.Outlined.Check, contentDescription = null,
+                        modifier = Modifier.size(20.dp))
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+            }
         }
-        item {
-            Column(Modifier.padding(top = 22.dp).selectableGroup()) {
-                SectionTitle(stringResource(R.string.language))
-                Language.entries.forEach { language ->
-                    val selected = language == state.language
-                    Row(Modifier.fillMaxWidth().heightIn(min = 51.dp)
-                        .selectable(selected, role = Role.RadioButton, onClick = { model.language(language) })
-                        .padding(horizontal = 3.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(language.label, modifier = Modifier.weight(1f))
-                        if (selected) Icon(Icons.Outlined.Check, contentDescription = null,
-                            modifier = Modifier.size(20.dp))
+    }
+    val support: @Composable () -> Unit = {
+        Column(Modifier.padding(top = 23.dp)) {
+            SectionTitle(stringResource(R.string.support_author))
+            WebLink(stringResource(R.string.support_monobank), SupportUrl)
+        }
+    }
+    Page(bottom, header = { Heading(stringResource(R.string.settings)) }, maxWidth = if (twoColumns) 960.dp else 680.dp) {
+        if (twoColumns) {
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        appearance()
+                        languages()
+                        support()
                     }
-                    HorizontalDivider(color = colors.outlineVariant)
+                    Column(Modifier.weight(1f)) {
+                        NotificationSettings(state.reminders, access, model::reminders, onRequestNotifications, inset = 0.dp)
+                    }
                 }
             }
-        }
-        item {
-            Column(Modifier.padding(top = 23.dp)) {
-                SectionTitle(stringResource(R.string.support_author))
-                WebLink(stringResource(R.string.support_monobank), SupportUrl)
-            }
+        } else {
+            item { appearance() }
+            item { NotificationSettings(state.reminders, access, model::reminders, onRequestNotifications) }
+            item { languages() }
+            item { support() }
         }
     }
 }
@@ -102,10 +121,11 @@ private fun NotificationSettings(
     access: ReminderAccess,
     onChange: (ReminderSettings) -> Unit,
     onRequestNotifications: () -> Unit,
+    inset: Dp = 22.dp,
 ) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.padding(top = 22.dp)) {
+    Column(Modifier.padding(top = inset)) {
         val shape = RoundedCornerShape(16.dp)
         SettingSwitch(
             label = stringResource(R.string.notify_section),

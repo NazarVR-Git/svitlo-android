@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +30,56 @@ class ScheduleScreenTest {
 
     @Test
     fun scheduleDetailsShowTodaysIntervalsAndAnUnpublishedTomorrow() {
+        showSchedules()
+        compose.onNodeWithText("Робота").assertIsDisplayed()
+        capture("addresses.png")
+        compose.onNodeWithText("Дім").performClick()
+        compose.onNodeWithText("Світло до 19:00").assertIsDisplayed()
+        compose.onNodeWithText("13:30–19:00").assertIsDisplayed()
+        capture("schedule.png")
+        compose.onNodeWithText("Завтра").performClick()
+        compose.onNodeWithText("Графік на завтра ще не опубліковано або він недоступний.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Дії з адресою").performClick()
+        compose.onNodeWithText("Віджети").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "uk-rUA-sw800dp-w1280dp-h800dp-land-mdpi")
+    fun landscapeTabletShowsBothPanesAndWideSettings() {
+        showSchedules()
+        assertSideBySide()
+        capture("tablet-landscape.png")
+        compose.onNodeWithText("Робота").performClick()
+        compose.onNodeWithText("Мої адреси").assertIsDisplayed()
+        compose.onNodeWithText("13:30–16:00").assertIsDisplayed()
+        compose.onNodeWithText("Налаштування").performClick()
+        compose.onNodeWithText("Тема").assertIsDisplayed()
+        compose.onNodeWithText("Сповіщення").assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("Сповіщення").fetchSemanticsNode().boundsInRoot.left >
+            compose.onNodeWithText("Тема").fetchSemanticsNode().boundsInRoot.right)
+        capture("tablet-settings.png")
+        compose.onNodeWithText("Адреси").performClick()
+        compose.onNodeWithText("13:30–16:00").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "uk-rUA-sw800dp-w800dp-h1280dp-port-mdpi")
+    fun portraitTabletKeepsAddressListAndScheduleVisible() {
+        showSchedules()
+        assertSideBySide()
+        capture("tablet-portrait.png")
+        compose.onNodeWithText("Завтра").performClick()
+        compose.onNodeWithText("Мої адреси").assertIsDisplayed()
+        compose.onNodeWithText("Графік на завтра ще не опубліковано або він недоступний.").assertIsDisplayed()
+    }
+
+    private fun assertSideBySide() {
+        val addresses = compose.onNodeWithText("Мої адреси").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val hours = compose.onNodeWithText("13:30–19:00").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(hours.left > addresses.right)
+    }
+
+    private fun showSchedules() {
         val now = Instant.parse("2026-11-28T12:00:00Z")
         val date = now.atZone(KyivZone).toLocalDate()
         val home = Place("home", "Дім", "dnipropetrovsk", "dtek-dnem", "8.1")
@@ -43,18 +94,12 @@ class ScheduleScreenTest {
         compose.runOnUiThread {
             Settings.Global.putFloat(activity.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
             val model = ViewModelProvider(activity)[SvitloModel::class.java]
-            activity.setContent { SvitloTheme(Appearance.Dark) { SvitloApp(model, state, now) } }
+            activity.setContent {
+                SvitloTheme(Appearance.Dark) {
+                    SvitloApp(model, state, now, reminderAccess = ReminderAccess(notifications = true, exactAlarms = true))
+                }
+            }
         }
-        compose.onNodeWithText("Робота").assertIsDisplayed()
-        capture("addresses.png")
-        compose.onNodeWithText("Дім").performClick()
-        compose.onNodeWithText("Світло до 19:00").assertIsDisplayed()
-        compose.onNodeWithText("13:30–19:00").assertIsDisplayed()
-        capture("schedule.png")
-        compose.onNodeWithText("Завтра").performClick()
-        compose.onNodeWithText("Графік на завтра ще не опубліковано або він недоступний.").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Дії з адресою").performClick()
-        compose.onNodeWithText("Віджети").assertIsDisplayed()
     }
 
     private fun capture(filename: String) {

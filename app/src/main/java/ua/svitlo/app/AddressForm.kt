@@ -93,6 +93,7 @@ internal fun AddressForm(
     val title = stringResource(if (editing == null) R.string.add_address else R.string.edit_address)
     Page(
         bottom = bottom,
+        maxWidth = 680.dp,
         header = {
             Row(Modifier.fillMaxWidth().padding(start = 9.dp, end = 20.dp, top = 7.dp, bottom = 8.dp)
                 .heightIn(min = 56.dp),
