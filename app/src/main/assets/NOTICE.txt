@@ -1,4 +1,8 @@
-Svitlo — third-party notices
+Svitlo - license and third-party notices
+
+Svitlo is distributed under the GNU General Public License, version 3 only.
+The full text is bundled in licenses/GPL-3.0.txt.
+Source code: https://github.com/NazarVR-Git/svitlo-android
 
 Published schedules
 

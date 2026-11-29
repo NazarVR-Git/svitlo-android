@@ -1,7 +1,39 @@
+import org.gradle.api.file.FileSystemOperations
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+abstract class BundleAppLicense : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val license: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @TaskAction
+    fun bundle() {
+        files.copy {
+            from(license)
+            into(outputDirectory.dir("licenses"))
+            rename { "GPL-3.0.txt" }
+        }
+    }
+}
+
+val bundleAppLicense by tasks.registering(BundleAppLicense::class) {
+    license.set(rootProject.layout.projectDirectory.file("LICENSE"))
+    outputDirectory.set(layout.buildDirectory.dir("generated/app-license"))
+}
+
+androidComponents.onVariants { variant ->
+    variant.sources.assets?.addGeneratedSourceDirectory(bundleAppLicense, BundleAppLicense::outputDirectory)
 }
 
 android {
