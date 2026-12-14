@@ -39,9 +39,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.time.Duration
 import java.time.Instant
 
-internal data class StatusLine(val title: String, val subtitle: String? = null, val kind: SlotKind = SlotKind.Unknown)
+internal data class StatusLine(
+    val title: String,
+    val subtitle: String? = null,
+    val kind: SlotKind = SlotKind.Unknown,
+    val until: Int? = null,
+)
 
 @Composable
 internal fun statusLine(
@@ -72,19 +78,23 @@ internal fun scheduleStatus(
             else -> R.string.status_no_data
         }))
     }
-    if (day.isStale(now)) return StatusLine(context.getString(R.string.stale_schedule))
-    if (day.noScheduledOutages) return StatusLine(context.getString(R.string.no_schedules), kind = SlotKind.On)
     val minute = localNow.minuteOfDay()
     val slot = day.current(minute) ?: return StatusLine(context.getString(R.string.status_no_data))
+    val end = snapshot.periodEnd(day, slot)
+    if (day.noScheduledOutages && end == MinutesPerDay) {
+        return StatusLine(context.getString(R.string.no_schedules), kind = SlotKind.On)
+    }
     val title = when (slot.kind) {
         SlotKind.On -> R.string.power_until
         SlotKind.Off -> R.string.outage_until
         SlotKind.Possible -> R.string.possible_until
         SlotKind.Unknown -> return StatusLine(context.getString(R.string.status_no_data))
     }
-    val remaining = durationText(context, slot.end - minute)
-    return StatusLine(context.getString(title, clockTime(slot.end)),
-        context.getString(R.string.planned_remaining, remaining), slot.kind)
+    val currentMinute = localNow.withSecond(0).withNano(0).toInstant()
+    val minutes = Duration.between(currentMinute, kyivInstant(day.date, end)).toMinutes().toInt()
+    val remaining = durationText(context, minutes.coerceAtLeast(0))
+    return StatusLine(context.getString(title, periodEndText(end)),
+        context.getString(R.string.planned_remaining, remaining), slot.kind, end)
 }
 
 private fun durationText(context: Context, minutes: Int): String {

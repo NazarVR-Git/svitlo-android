@@ -12,6 +12,8 @@
     <string name="back">Back</string>
     <string name="refresh">Refresh schedules</string>
     <string name="refreshing">Refreshing…</string>
+    <string name="refresh_done">Schedules checked</string>
+    <string name="refresh_partial">Some schedules could not be refreshed</string>
     <string name="checked_at">Checked at %1$s</string>
     <string name="updated_at">Updated %1$s</string>
     <string name="empty_addresses">Add your first address</string>
@@ -72,7 +74,6 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="language">Language</string>
-    <string name="dock_blur">Blur bottom bar</string>
     <string name="notify_section">Notifications</string>
     <string name="notify_master_hint">For all saved addresses</string>
     <string name="notify_schedule">Schedule updated</string>
@@ -133,5 +134,7 @@
     <string name="widget_show_label">Show address name</string>
     <string name="widget_pin_tip">Add Svitlo from Android’s widget picker.</string>
     <string name="widget_pin_requested">Confirm the widget on your Home screen.</string>
-    <string name="widget_outage_range">Outage %1$s–%2$s</string>
+    <string name="widget_on_until">On until %1$s</string>
+    <string name="widget_off_until">Off until %1$s</string>
+    <string name="widget_possible_until">Maybe until %1$s</string>
 </resources>

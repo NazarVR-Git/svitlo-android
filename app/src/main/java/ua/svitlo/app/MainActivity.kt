@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
@@ -33,7 +34,8 @@ import java.time.Instant
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private val model by viewModels<SvitloModel>()
+    private val model by viewModels<SvitloModel> { ViewModelProvider.AndroidViewModelFactory(application) }
+    private var now by mutableStateOf(Instant.now())
     private var placeFromNotification by mutableStateOf<String?>(null)
     private var reminderAccess by mutableStateOf(ReminderAccess())
     private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -62,7 +64,6 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            var now by remember { mutableStateOf(Instant.now()) }
             LaunchedEffect(model) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     launch {
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        now = Instant.now()
         updateReminderAccess()
     }
 
@@ -118,6 +120,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        now = Instant.now()
         setIntent(intent)
         placeFromNotification = intent.getStringExtra(NotificationPlace)
     }

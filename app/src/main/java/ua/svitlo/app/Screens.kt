@@ -57,13 +57,15 @@ import java.util.Locale
 private val UpdatedFormat = DateTimeFormatter.ofPattern("dd.MM · HH:mm", Locale.ROOT)
 
 @Composable
-private fun regionAndQueue(place: Place, language: Language): String {
+private fun regionAndQueue(place: Place, language: Language, detailed: Boolean): String {
     val operator = when (place.operatorId) {
         "dtek-dnem" -> if (language == Language.English) "DTEK" else "ДТЕК"
         "cek" -> if (language == Language.English) "CEK" else "ЦЕК"
         else -> null
     }
-    val group = place.group?.takeUnless { place.needsGroupReview }?.let { stringResource(R.string.queue_value, it) }
+    val group = place.group?.takeUnless { place.needsGroupReview }?.let {
+        if (detailed && operator != null) it else stringResource(R.string.queue_value, it)
+    }
     return listOfNotNull(place.region.shortName(language), operator, group).joinToString(" · ")
 }
 
@@ -103,8 +105,8 @@ internal fun AddressesScreen(
         } else {
             if (lastCheck != null || state.pending.isNotEmpty()) {
                 item {
-                    val label = if (state.pending.isNotEmpty()) stringResource(R.string.refreshing) else {
-                        stringResource(R.string.checked_at, clockTime(lastCheck!!.atZone(KyivZone).minuteOfDay()))
+                    val label = if (lastCheck == null || state.pending.isNotEmpty() && state.refreshNotice == null) stringResource(R.string.refreshing) else {
+                        stringResource(R.string.checked_at, clockTime(lastCheck.atZone(KyivZone).minuteOfDay()))
                     }
                     Text(label, style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 9.dp))
@@ -135,7 +137,7 @@ internal fun AddressesScreen(
                         Text(status.title, style = MaterialTheme.typography.titleMedium)
                     }
                     if (plan != null && snapshot?.hasEmergency(now) != true) {
-                        val cursor = localDate.minuteOfDay().takeUnless { plan.isStale(now) }
+                        val cursor = localDate.minuteOfDay()
                         Timeline(plan.slots, cursor, compact = true, Modifier.padding(top = 8.dp))
                     }
                 }
@@ -183,7 +185,7 @@ internal fun DetailsScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (onBack != null) BackButton(onBack)
-                PlaceHeading(place, language, Modifier.weight(1f).padding(vertical = 5.dp), detailed = true)
+                PlaceHeading(place, language, Modifier.weight(1f).padding(vertical = 5.dp), detailed = true, subtitleLines = 2)
                 Box {
                     IconButton(onClick = { actions = true }) {
                         Icon(Icons.Outlined.MoreVert, stringResource(R.string.address_actions))
@@ -231,7 +233,7 @@ internal fun DetailsScreen(
         } else {
             item { SegmentPicker(dayLabels, if (tomorrow) 1 else 0, { tomorrow = it == 1 }) }
             if (forecast != null && !emergency) {
-                val cursor = localNow.minuteOfDay().takeUnless { tomorrow || stale }
+                val cursor = localNow.minuteOfDay().takeUnless { tomorrow }
                 item {
                     Timeline(forecast.slots, cursor, compact = false, Modifier.padding(top = 20.dp, bottom = 12.dp))
                     if (stale) {
@@ -244,7 +246,8 @@ internal fun DetailsScreen(
                 }
                 if (!forecast.noScheduledOutages) {
                     items(forecast.slots, key = { it.start }) { slot ->
-                        IntervalRow(slot, cursor != null && slot.includes(cursor))
+                        val end = if (tomorrow) slot.end else snapshot.periodEnd(forecast, slot)
+                        IntervalRow(slot, periodEndText(end), cursor != null && slot.includes(cursor))
                     }
                 }
             } else if (!emergency) {
@@ -300,14 +303,14 @@ private fun PlaceHeading(place: Place, language: Language, modifier: Modifier, d
     } else {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(place.displayName(language), style = headline, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(regionAndQueue(place, language), style = MaterialTheme.typography.bodyMedium, color = ink,
+            Text(regionAndQueue(place, language, detailed), style = MaterialTheme.typography.bodyMedium, color = ink,
                 maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun IntervalRow(slot: TimeSlot, current: Boolean) {
+private fun IntervalRow(slot: TimeSlot, end: String, current: Boolean) {
     val colors = MaterialTheme.colorScheme
     val note = if (current) R.string.slot_now else when (slot.kind) {
         SlotKind.On -> R.string.slot_on
@@ -320,7 +323,7 @@ private fun IntervalRow(slot: TimeSlot, current: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SlotMarker(slot.kind)
         Column {
-            Text(clockTime(slot.start) + "–" + clockTime(slot.end), style = MaterialTheme.typography.titleMedium,
+            Text(clockTime(slot.start) + "–" + end, style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.SemiBold)
             Text(stringResource(note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
         }

@@ -45,13 +45,16 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -59,7 +62,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -71,15 +73,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeDefaults
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import java.io.Serializable
 import java.time.Instant
 
@@ -118,8 +118,6 @@ internal fun SvitloApp(
             onNotificationOpened()
         }
     }
-    val haze = remember { HazeState() }
-    val blur = state.dockBlur && HazeDefaults.blurEnabled() && !isBatterySaverOn()
     val scheme = MaterialTheme.colorScheme
     val keyboardInset = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -145,8 +143,7 @@ internal fun SvitloApp(
             if (active.screen == Screen.Add) closeForm(active) else route = addresses
         }
 
-        Row(Modifier.fillMaxSize().then(if (blur && !sideNavigation) Modifier.hazeSource(haze) else Modifier)
-            .background(scheme.surface).statusBarsPadding()) {
+        Row(Modifier.fillMaxSize().statusBarsPadding()) {
             if (sideNavigation) {
                 SideNavigation(active.screen, showAddresses, add, settings)
                 VerticalDivider()
@@ -167,7 +164,7 @@ internal fun SvitloApp(
                                 now = now,
                                 bottom = bottom,
                                 onBack = if (inPane) null else showAddresses,
-                                onRefresh = { model.refresh(selected) },
+                                onRefresh = { model.refreshManually(selected) },
                                 onEdit = { route = PageRoute(Screen.Add, selected.id) },
                                 onDelete = {
                                     screenStates.removeState(PageRoute(Screen.Details, selected.id).key)
@@ -184,7 +181,7 @@ internal fun SvitloApp(
                                 else Modifier.weight(1f)
                             Box(addressPane.fillMaxHeight()) {
                                 screenStates.SaveableStateProvider(addresses.key) {
-                                    AddressesScreen(state, now, bottom, model::refreshAll, add, open,
+                                    AddressesScreen(state, now, bottom, { model.refreshManually() }, add, open,
                                         selectedId = place?.id.takeIf { paired })
                                 }
                             }
@@ -211,14 +208,37 @@ internal fun SvitloApp(
         if (!sideNavigation && !keyboardOpen) {
             Dock(
                 current = active.screen,
-                haze = haze,
-                blur = blur,
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 8.dp)
                     .padding(horizontal = 14.dp),
                 onAddresses = showAddresses,
                 onAdd = add,
                 onSettings = settings,
             )
+        }
+        RefreshNotice(state.refreshNotice, Modifier.align(Alignment.BottomCenter)
+            .padding(horizontal = 20.dp).padding(bottom = bottom))
+    }
+}
+
+@Composable
+private fun RefreshNotice(notice: Int?, modifier: Modifier) {
+    AnimatedContent(notice, modifier, contentAlignment = Alignment.Center,
+        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+        label = "refresh") { message ->
+        if (message == null) return@AnimatedContent
+        val colors = MaterialTheme.colorScheme
+        Surface(shape = RoundedCornerShape(24.dp), color = colors.inverseSurface,
+            contentColor = colors.inverseOnSurface, shadowElevation = 3.dp) {
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                when (message) {
+                    R.string.refreshing -> CircularProgressIndicator(Modifier.size(17.dp),
+                        color = colors.inverseOnSurface, strokeWidth = 2.dp)
+                    R.string.refresh_done -> Icon(Icons.Outlined.Check, null, Modifier.size(18.dp))
+                }
+                Text(stringResource(message), style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -268,8 +288,6 @@ private fun PageTransition(active: PageRoute, split: Boolean, content: @Composab
 @Composable
 private fun Dock(
     current: Screen,
-    haze: HazeState,
-    blur: Boolean,
     modifier: Modifier,
     onAddresses: () -> Unit,
     onAdd: () -> Unit,
@@ -277,22 +295,9 @@ private fun Dock(
 ) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(30.dp)
-    val backdrop = if (blur) {
-        Modifier.hazeEffect(
-            state = haze,
-            style = HazeDefaults.style(
-                backgroundColor = scheme.surface,
-                tint = HazeTint(scheme.surfaceContainerHigh.copy(alpha = 0.66f)),
-                blurRadius = 18.dp,
-                noiseFactor = 0f,
-            ),
-        )
-    } else {
-        Modifier.background(scheme.surfaceContainer)
-    }
     Row(
         modifier.widthIn(max = 500.dp).fillMaxWidth()
-            .clip(shape).then(backdrop).border(0.75.dp, scheme.outlineVariant, shape)
+            .clip(shape).background(scheme.surfaceContainer).border(0.75.dp, scheme.outlineVariant, shape)
             .selectableGroup().padding(horizontal = 5.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,

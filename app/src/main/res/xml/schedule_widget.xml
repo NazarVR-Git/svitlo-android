@@ -6,7 +6,7 @@
     android:minResizeHeight="38dp"
     android:targetCellWidth="2"
     android:targetCellHeight="2"
-    android:updatePeriodMillis="0"
+    android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/schedule_widget"
     android:previewLayout="@layout/schedule_widget"
     android:previewImage="@drawable/ic_svitlo"

@@ -87,7 +87,7 @@ class MainActivityTest {
     }
 
     @Test
-    fun alertSliderAndBlurSwitchSaveTheirValues() {
+    fun alertSliderPersistsWithoutBlurSetting() {
         val context = compose.activity.application
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val store = DeviceStore(context)
@@ -95,8 +95,7 @@ class MainActivityTest {
         scrollToSetting(2)
         compose.onNodeWithText("Українська").performClick()
         scrollToSetting(0)
-        compose.onNodeWithText("Розмиття нижньої панелі").performClick().assertIsOff()
-        assertFalse(store.dockBlur())
+        compose.onNodeWithText("Розмиття нижньої панелі").assertDoesNotExist()
 
         scrollToSetting(1)
         compose.onNodeWithText("Сповіщення").performClick()

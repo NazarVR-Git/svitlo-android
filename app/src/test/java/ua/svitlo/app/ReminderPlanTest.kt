@@ -42,6 +42,12 @@ class ReminderPlanTest {
         assertEquals(listOf(ReminderKind.Outage, ReminderKind.Restoration), both.map { it.kind })
         assertEquals(Instant.parse("2026-11-28T23:45:00Z"), both.last().trigger)
         assertEquals(Instant.parse("2026-11-29T00:00:00Z"), both.last().at)
+
+        val afterMidnight = kyivInstant(today.plusDays(1), 1)
+        val offline = chooseSchedule(emptyList(), ScheduleSnapshot(listOf(first, second)), afterMidnight, true)
+        val remaining = planReminders(place, offline, options, afterMidnight)
+        assertEquals(listOf(ReminderKind.Restoration), remaining.map { it.kind })
+        assertEquals(both.last().at, remaining.single().at)
     }
 
     @Test

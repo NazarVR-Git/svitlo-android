@@ -29,7 +29,4 @@ https://developer.android.com/jetpack/androidx
 https://github.com/JetBrains/kotlin
 https://github.com/Kotlin/kotlinx.coroutines
 
-Haze is licensed under Apache License 2.0
-https://github.com/chrisbanes/haze
-
 The text of Apache License 2.0 is bundled in licenses/Apache-2.0.txt.

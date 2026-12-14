@@ -14,6 +14,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -175,22 +176,17 @@ internal fun widgetContent(
     if (place == null) return WidgetContent(context.getString(R.string.app_name),
         StatusLine(context.getString(R.string.widget_choose_address)), null, emptyList(), null, null)
     val local = now.atZone(KyivZone)
-    val day = snapshot?.forDate(local.toLocalDate())?.takeUnless { it.isStale(now) }
+    val date = local.toLocalDate()
+    val day = snapshot?.forDate(date)
     val emergency = snapshot?.hasEmergency(now) == true
     val minute = local.minuteOfDay()
     val status = scheduleStatus(context, place, snapshot, false, now)
     val slots = if (emergency) emptyList() else day?.slots.orEmpty()
-    val nextOutage = slots.firstOrNull { it.start > minute && it.kind == SlotKind.Off }
-    val detail = if (nextOutage != null && status.kind != SlotKind.Off) {
-        context.getString(R.string.widget_outage_range, clockTime(nextOutage.start), clockTime(nextOutage.end))
-    } else status.subtitle.takeIf { emergency }
-    val midnight = local.toLocalDate().plusDays(1).atStartOfDay(KyivZone)
-    val slotEnd = slots.firstOrNull { it.includes(minute) }?.end?.let { end ->
-        local.toLocalDate().atTime(end / 60 % 24, end % 60).atZone(KyivZone)
-            .takeIf { end < MinutesPerDay }?.toInstant()
-    }
-    val nextRefresh = listOfNotNull(midnight.toInstant(), slotEnd,
-        day?.checkedAt?.plusSeconds(3601), snapshot?.emergencyAt?.plusSeconds(3601))
+    val detail = status.subtitle.takeIf { emergency }
+    // Even a continuous overnight period needs a new timeline at midnight.
+    val slotEnd = slots.firstOrNull { it.includes(minute) }?.end?.let { kyivInstant(date, it) }
+    val nextRefresh = listOfNotNull(kyivInstant(date, MinutesPerDay), slotEnd,
+        snapshot?.emergencyAt?.plusSeconds(3601))
         .filter { it > now }.minOrNull().takeIf { place.scheduleKey != null }
     val name = listOfNotNull(place.displayName(language), place.group.takeIf { place.automaticLabel && !place.needsGroupReview })
         .joinToString(" · ")
@@ -221,6 +217,8 @@ internal object WidgetRuntime {
         val localized = widgetContext(context, language)
         val appearance = device.appearance()
         val now = Instant.now()
+        val previous = context.getSharedPreferences("svitlo_widgets", Context.MODE_PRIVATE).getLong("refreshAt", 0L)
+        val overdue = previous <= now.toEpochMilli()
         val forecasts = device.schedules(places)
         var next: Instant? = null
         for (id in ids) {
@@ -229,7 +227,7 @@ internal object WidgetRuntime {
             val place = style.place(places)
             val content = widgetContent(localized, language, place, forecasts[place?.scheduleKey], now)
             content.nextRefresh?.let { if (next?.isBefore(it) != true) next = it }
-            if (key == null || key == place?.scheduleKey) {
+            if (overdue || key == null || key == place?.scheduleKey) {
                 val options = widgets.manager.getAppWidgetOptions(id)
                 widgets.manager.updateAppWidget(id, renderSizes(localized, id, style, appearance, content, place, options))
             }
@@ -241,12 +239,16 @@ internal object WidgetRuntime {
         val prefs = context.getSharedPreferences("svitlo_widgets", Context.MODE_PRIVATE)
         val previous = prefs.getLong("refreshAt", 0L)
         val at = next?.toEpochMilli() ?: 0L
-        if (previous == at && !rearm) return
+        val exact = at != 0L && canSchedulePrecisely(context)
+        if (previous == at && !rearm && prefs.getBoolean("refreshExact", false) == exact) return
         val alarms = context.getSystemService(AlarmManager::class.java)
         val intent = PendingIntent.getBroadcast(context, 0,
             Intent(context, ScheduleWidgetProvider::class.java).setAction(RefreshAction), PendingIntent.FLAG_IMMUTABLE)
-        if (at == 0L) alarms.cancel(intent) else alarms.setAndAllowWhileIdle(AlarmManager.RTC, at, intent)
-        prefs.edit().putLong("refreshAt", at).apply()
+        val usedExact = if (at == 0L) {
+            alarms.cancel(intent)
+            false
+        } else armScheduleAlarm(alarms, AlarmManager.RTC, at, intent, exact)
+        prefs.edit().putLong("refreshAt", at).putBoolean("refreshExact", usedExact).apply()
     }
 
     @Suppress("DEPRECATION")
@@ -284,10 +286,21 @@ internal object WidgetRuntime {
             setInt(android.R.id.background, "setImageAlpha", Color.alpha(palette.surface(style.opacity)))
             setTextViewText(R.id.widget_name, content.name)
             setViewVisibility(R.id.widget_name, if (style.showLabel) View.VISIBLE else View.GONE)
-            setTextViewText(R.id.widget_status, content.status.title)
+            val size = if (tiny) 12f else if (layout == WidgetLayout.Compact) 14f else 16f
+            val status = content.status
+            val metrics = context.resources.displayMetrics
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, metrics)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }
+            val available = (width - 22).coerceAtLeast(1f) * metrics.density
+            val shorten = status.until != null && paint.measureText(status.title) > available
+            val title = if (shorten) compactTitle(context, status) else status.title
+            val scale = if (shorten) (available / paint.measureText(title)).coerceAtMost(1f) else 1f
+            setTextViewText(R.id.widget_status, title)
+            setContentDescription(R.id.widget_status, status.title)
             setTextViewText(R.id.widget_detail, content.detail)
-            setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP,
-                if (tiny) 12f else if (layout == WidgetLayout.Compact) 14f else 16f)
+            setTextViewTextSize(R.id.widget_status, TypedValue.COMPLEX_UNIT_SP, (size * scale).coerceAtLeast(10f))
             setInt(R.id.widget_status, "setMaxLines", if (tiny || showTimeline) 1 else 2)
             for (view in listOf(R.id.widget_name, R.id.widget_status, R.id.widget_start,
                 R.id.widget_mid, R.id.widget_end, R.id.widget_detail)) setTextColor(view, palette.ink)
@@ -309,6 +322,18 @@ internal object WidgetRuntime {
             setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(context, id, open,
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
+    }
+
+    private fun compactTitle(context: Context, status: StatusLine): String {
+        val end = status.until ?: return status.title
+        val time = periodEndText(end)
+        val label = when (status.kind) {
+            SlotKind.On -> R.string.widget_on_until
+            SlotKind.Off -> R.string.widget_off_until
+            SlotKind.Possible -> R.string.widget_possible_until
+            SlotKind.Unknown -> return status.title
+        }
+        return context.getString(label, time)
     }
 
     internal fun timeline(slots: List<TimeSlot>, cursor: Int?, palette: WidgetPalette, pixelWidth: Int, pixelHeight: Int): Bitmap {
@@ -374,7 +399,7 @@ class ScheduleWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = runUpdate(context) {
-        WidgetRuntime.refresh(it)
+        WidgetRuntime.refresh(it, rearm = true)
         ReminderRuntime.configure(it)
     }
 

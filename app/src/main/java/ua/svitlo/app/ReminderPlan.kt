@@ -3,7 +3,6 @@ package ua.svitlo.app
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 
 internal const val MaximumLeadMinutes = 60
 
@@ -86,10 +85,6 @@ internal fun planReminders(
         }
     }
 }
-
-private fun kyivInstant(date: LocalDate, minute: Int): Instant =
-    if (minute == MinutesPerDay) date.plusDays(1).atStartOfDay(KyivZone).toInstant()
-    else date.atTime(LocalTime.of(minute / 60, minute % 60)).atZone(KyivZone).toInstant()
 
 internal fun scheduleHasChanged(before: ScheduleSnapshot?, after: ScheduleSnapshot, now: Instant): Boolean {
     if (before?.forecasts.isNullOrEmpty()) return false

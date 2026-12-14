@@ -6,11 +6,13 @@ import android.content.SharedPreferences
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -37,9 +39,10 @@ private class PublicJsonClient {
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val locks = ConcurrentHashMap<String, Mutex>()
 
-    suspend fun get(url: String): JSONObject? = locks.getOrPut(url) { Mutex() }.withLock {
+    suspend fun get(url: String, requestedAt: Instant?): JSONObject? = locks.getOrPut(url) { Mutex() }.withLock {
         val saved = cache[url]
-        if (saved != null && Duration.between(saved.checkedAt, Instant.now()).seconds < 35) {
+        if (saved != null && (requestedAt == null || saved.checkedAt >= requestedAt) &&
+            Duration.between(saved.checkedAt, Instant.now()).seconds in 0..34) {
             return@withLock saved.result
         }
         val result = withContext(Dispatchers.IO) { download(url, saved) }
@@ -53,7 +56,7 @@ private class PublicJsonClient {
             connection.connectTimeout = 5500
             connection.readTimeout = 6500
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "Svitlo/1.2.2 (Android)")
+            connection.setRequestProperty("User-Agent", "Svitlo/1.2.3 (Android)")
             saved?.etag?.let { connection.setRequestProperty("If-None-Match", it) }
             val checkedAt = Instant.now()
             when (val code = connection.responseCode) {
@@ -91,8 +94,8 @@ internal class ScheduleRepository {
     private data class HttpResult(val body: JSONObject?, val failed: Boolean = false)
     private val client = PublicJsonClient()
 
-    private suspend fun read(url: String): HttpResult = try {
-        HttpResult(client.get(url))
+    private suspend fun read(url: String, requestedAt: Instant? = null): HttpResult = try {
+        HttpResult(client.get(url, requestedAt))
     } catch (_: IOException) {
         HttpResult(null, failed = true)
     }
@@ -119,13 +122,13 @@ internal class ScheduleRepository {
         )
     }
 
-    suspend fun load(place: Place, previous: ScheduleSnapshot?): ScheduleSnapshot = coroutineScope {
+    suspend fun load(place: Place, previous: ScheduleSnapshot?, requestedAt: Instant?): ScheduleSnapshot = coroutineScope {
         val group = place.group ?: return@coroutineScope ScheduleSnapshot()
         if (place.needsGroupReview) return@coroutineScope ScheduleSnapshot()
         val operator = place.operator
-        val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json") } }
+        val mirror = async { operator.mirrorId?.let { read("$KolyApi/regions/$it.json", requestedAt) } }
         if (operator.id == "dtek-dnem") {
-            val primary = read(DniproYasno)
+            val primary = read(DniproYasno, requestedAt)
             val backup = mirror.await()
             val now = Instant.now()
             val mirrorOfCurrentFormat = backup?.body?.takeIf { snapshot ->
@@ -139,7 +142,7 @@ internal class ScheduleRepository {
                 mirrorOfCurrentFormat?.let { ScheduleParser.mirror(it, group) },
             ), previous, now, primary.failed || backup?.failed == true)
         }
-        val pulse = async { operator.pulseId?.let { read("$PulseApi/groups/$it/$group") } }
+        val pulse = async { operator.pulseId?.let { read("$PulseApi/groups/$it/$group", requestedAt) } }
         val primary = mirror.await()
         val secondary = pulse.await()
         val readings = listOfNotNull(
@@ -161,9 +164,16 @@ internal enum class Appearance(val value: String) {
 internal class DeviceStore(context: Context) {
     private val prefs = context.getSharedPreferences("svitlo", Context.MODE_PRIVATE)
 
+    fun observeSchedules(onChange: (String) -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key?.startsWith("schedule/") == true) onChange(key.removePrefix("schedule/"))
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     fun language() = Language.from(prefs.getString("language", null))
     fun appearance() = Appearance.from(prefs.getString("appearance", null))
-    fun dockBlur() = prefs.getBoolean("dockBlur", true)
     fun reminders() = ReminderSettings(
         enabled = prefs.getBoolean("remindersEnabled", false),
         scheduleChanges = prefs.getBoolean("reminderScheduleChanges", true),
@@ -175,7 +185,6 @@ internal class DeviceStore(context: Context) {
 
     fun language(value: Language) = prefs.edit().putString("language", value.tag).apply()
     fun appearance(value: Appearance) = prefs.edit().putString("appearance", value.value).apply()
-    fun dockBlur(value: Boolean) = prefs.edit().putBoolean("dockBlur", value).apply()
     fun reminders(value: ReminderSettings) = prefs.edit().putBoolean("remindersEnabled", value.enabled)
         .putBoolean("reminderScheduleChanges", value.scheduleChanges)
         .putBoolean("reminderOutage", value.outage)
@@ -268,7 +277,7 @@ internal data class AppState(
     val appearance: Appearance,
     val schedules: Map<String, ScheduleSnapshot>,
     val pending: Set<String> = emptySet(),
-    val dockBlur: Boolean = true,
+    val refreshNotice: Int? = null,
     val reminders: ReminderSettings = ReminderSettings(),
 ) {
     fun schedule(place: Place) = schedules[place.scheduleKey]
@@ -280,9 +289,20 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
 
     private val state = MutableStateFlow(store.places().let { places ->
         AppState(places, store.language(), store.appearance(), store.schedules(places),
-            dockBlur = store.dockBlur(), reminders = store.reminders())
+            reminders = store.reminders())
     })
     val ui = state.asStateFlow()
+    private var manualRefresh: Job? = null
+
+    init {
+        // The background worker writes to the same store while this screen may still be alive.
+        addCloseable(store.observeSchedules { key ->
+            val snapshot = store.schedule(key)
+            if (snapshot != null && state.value.places.any { it.scheduleKey == key }) {
+                state.value = state.value.copy(schedules = state.value.schedules + (key to snapshot))
+            }
+        })
+    }
 
     fun language(value: Language) {
         store.language(value)
@@ -296,19 +316,17 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) { WidgetRuntime.refresh(context) }
     }
 
-    fun dockBlur(value: Boolean) {
-        store.dockBlur(value)
-        state.value = state.value.copy(dockBlur = value)
-    }
-
     fun reminders(value: ReminderSettings) {
         store.reminders(value)
         state.value = state.value.copy(reminders = value)
-        reconcileReminders()
+        viewModelScope.launch(Dispatchers.IO) { ReminderRuntime.configure(context) }
     }
 
     fun reconcileReminders() {
-        viewModelScope.launch(Dispatchers.IO) { ReminderRuntime.configure(context) }
+        viewModelScope.launch(Dispatchers.IO) {
+            WidgetRuntime.refresh(context, rearm = true)
+            ReminderRuntime.configure(context, rearm = true)
+        }
     }
 
     suspend fun groups(region: Region, operator: GridOperator) = ScheduleSync.groups(region, operator)
@@ -340,21 +358,43 @@ internal class SvitloModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun refreshAll() {
-        val places = state.value.places
-        state.value = state.value.copy(schedules = store.schedules(places))
-        places.forEach(::refresh)
+        state.value = state.value.copy(schedules = store.schedules(state.value.places))
+        state.value.places.forEach { refresh(it) }
     }
 
-    fun refresh(place: Place) {
-        val key = place.scheduleKey ?: return
-        if (key in state.value.pending) return
+    fun refreshManually(place: Place? = null) {
+        val requestedAt = Instant.now()
+        val targets = (place?.let(::listOf) ?: state.value.places).distinctBy(Place::scheduleKey)
+        val jobs = targets.mapNotNull { refresh(it, requestedAt) }
+        if (jobs.isEmpty()) return
+        manualRefresh?.cancel()
+        manualRefresh = viewModelScope.launch {
+            state.value = state.value.copy(refreshNotice = R.string.refreshing)
+            delay(550)
+            jobs.joinAll()
+            val now = Instant.now()
+            val results = targets.mapNotNull { state.value.schedule(it) }
+            val success = results.count {
+                !it.failed && (it.hasEmergency(now) || it.forecasts.any { day -> !day.isStale(now) })
+            }
+            val notice = when (success) {
+                0 -> R.string.status_error
+                results.size -> R.string.refresh_done
+                else -> R.string.refresh_partial
+            }
+            state.value = state.value.copy(refreshNotice = notice)
+            delay(2000)
+            state.value = state.value.copy(refreshNotice = null)
+        }
+    }
+
+    private fun refresh(place: Place, requestedAt: Instant? = null): Job? {
+        val key = place.scheduleKey ?: return null
+        if (key in state.value.pending) return null
         state.value = state.value.copy(pending = state.value.pending + key)
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
-                val snapshot = ScheduleSync.refresh(context, place)
-                if (snapshot != null && state.value.places.any { it.scheduleKey == key }) {
-                    state.value = state.value.copy(schedules = state.value.schedules + (key to snapshot))
-                }
+                ScheduleSync.refresh(context, place, requestedAt)
             } finally {
                 state.value = state.value.copy(pending = state.value.pending - key)
             }
@@ -369,13 +409,13 @@ internal object ScheduleSync {
 
     suspend fun groups(region: Region, operator: GridOperator) = repository.lookupGroups(region, operator)
 
-    suspend fun refresh(context: Context, place: Place): ScheduleSnapshot? {
+    suspend fun refresh(context: Context, place: Place, requestedAt: Instant? = null): ScheduleSnapshot? {
         val key = place.scheduleKey ?: return null
         return withContext(Dispatchers.IO) {
             locks.getOrPut(key) { Mutex() }.withLock {
                 val store = DeviceStore(context)
                 val before = store.schedule(key)
-                val after = concurrency.withPermit { repository.load(place, before) }
+                val after = concurrency.withPermit { repository.load(place, before, requestedAt) }
                 val current = store.places().filter { it.scheduleKey == key }
                 if (current.isEmpty()) return@withLock null
                 store.schedule(key, after)

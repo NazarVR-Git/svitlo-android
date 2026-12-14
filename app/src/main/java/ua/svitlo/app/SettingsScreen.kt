@@ -64,9 +64,6 @@ internal fun SettingsScreen(
                 stringResource(R.string.theme_dark))
             SectionTitle(stringResource(R.string.theme))
             SegmentPicker(themes, state.appearance.ordinal, { model.appearance(Appearance.entries[it]) })
-            Spacer(Modifier.height(10.dp))
-            SettingSwitch(stringResource(R.string.dock_blur), state.dockBlur, model::dockBlur)
-            HorizontalDivider(color = colors.outlineVariant)
         }
     }
     val languages: @Composable () -> Unit = {

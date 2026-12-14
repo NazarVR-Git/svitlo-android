@@ -12,6 +12,8 @@
     <string name="back">Назад</string>
     <string name="refresh">Обновить графики</string>
     <string name="refreshing">Обновляем…</string>
+    <string name="refresh_done">Графики проверены</string>
+    <string name="refresh_partial">Не все графики удалось обновить</string>
     <string name="checked_at">Проверено в %1$s</string>
     <string name="updated_at">Обновлено %1$s</string>
     <string name="empty_addresses">Добавьте первый адрес</string>
@@ -72,7 +74,6 @@
     <string name="theme_light">Светлая</string>
     <string name="theme_dark">Тёмная</string>
     <string name="language">Язык</string>
-    <string name="dock_blur">Размытие нижней панели</string>
     <string name="notify_section">Уведомления</string>
     <string name="notify_master_hint">Для всех сохранённых адресов</string>
     <string name="notify_schedule">График обновлён</string>
@@ -137,5 +138,7 @@
     <string name="widget_show_label">Показывать название адреса</string>
     <string name="widget_pin_tip">Добавьте «Світло» через меню виджетов Android.</string>
     <string name="widget_pin_requested">Подтвердите добавление на главном экране.</string>
-    <string name="widget_outage_range">Отключение %1$s–%2$s</string>
+    <string name="widget_on_until">Есть до %1$s</string>
+    <string name="widget_off_until">Нет до %1$s</string>
+    <string name="widget_possible_until">Возм. до %1$s</string>
 </resources>

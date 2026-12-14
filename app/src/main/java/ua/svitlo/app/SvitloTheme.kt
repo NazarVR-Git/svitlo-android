@@ -1,11 +1,6 @@
 package ua.svitlo.app
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.os.Build
-import android.os.PowerManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -16,18 +11,12 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 
 private val Ink = Color(0xFF18191B)
 private val NeutralLight = lightColorScheme(
@@ -123,23 +112,4 @@ internal fun SvitloTheme(appearance: Appearance, content: @Composable () -> Unit
             content = content,
         )
     }
-}
-
-@Composable
-internal fun isBatterySaverOn(): Boolean {
-    val context = LocalContext.current.applicationContext
-    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
-    var enabled by remember(power) { mutableStateOf(power?.isPowerSaveMode == true) }
-    DisposableEffect(context, power) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                enabled = power?.isPowerSaveMode == true
-            }
-        }
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-            ContextCompat.RECEIVER_NOT_EXPORTED)
-        enabled = power?.isPowerSaveMode == true
-        onDispose { context.unregisterReceiver(receiver) }
-    }
-    return enabled
 }

@@ -6,6 +6,7 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +40,22 @@ class ReminderRuntimeTest {
         store = DeviceStore(app)
         store.places(listOf(place))
         store.reminders(ReminderSettings(enabled = true, leadMinutes = 15))
+    }
+
+    @Test
+    fun activeModelReadsNewHoursWrittenByABackgroundSync() {
+        val now = Instant.parse("2026-11-28T12:00:00Z")
+        val day = DayForecast(now.atZone(KyivZone).toLocalDate(), completeDay(emptyList())!!,
+            false, ScheduleSource.Koly, now, now)
+        val key = requireNotNull(place.scheduleKey)
+        store.schedule(key, ScheduleSnapshot(listOf(day)))
+        val model = SvitloModel(app)
+        fun status() = scheduleStatus(app, place, model.ui.value.schedule(place), false, now).kind
+        assertEquals(SlotKind.On, status())
+        val changed = day.copy(slots = completeDay(listOf(TimeSlot(810, 930, SlotKind.Off)))!!)
+        DeviceStore(app).schedule(key, ScheduleSnapshot(listOf(changed)))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(SlotKind.Off, status())
     }
 
     @Test
@@ -83,7 +100,7 @@ class ReminderRuntimeTest {
         val notification = manager.getNotification(place.id, ReminderKind.Outage.ordinal)
         assertNotNull(notification)
         assertEquals(ReminderKind.Outage.channel, notification.channelId)
-        assertTrue(notification.extras.getString(Notification.EXTRA_TITLE).orEmpty().startsWith("Світло вимкнуть через"))
+        assertTrue(notification.extras.getString(Notification.EXTRA_TITLE).orEmpty().startsWith("🔴 Світло вимкнуть через"))
         assertEquals("Дім", notification.extras.getString(Notification.EXTRA_SUB_TEXT))
         val records = app.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
         assertEquals(1, records.getStringSet("delivered", emptySet())?.size)
@@ -106,7 +123,7 @@ class ReminderRuntimeTest {
         assertEquals(Instant.parse("2026-11-28T20:15:00Z").toEpochMilli(), alarm.peekNextScheduledAlarm()?.triggerAtMs)
         ReminderRuntime.reconcile(app, now = now)
         val notification = requireNotNull(notifications.getNotification(place.id, ReminderKind.Restoration.ordinal))
-        assertEquals("Свет включат через 15 минут", notification.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("🟢 Свет включат через 15 минут", notification.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("В 22:30 по графику", notification.extras.getString(Notification.EXTRA_TEXT))
         assertNull(notifications.getNotification(place.id, ReminderKind.Outage.ordinal))
     }

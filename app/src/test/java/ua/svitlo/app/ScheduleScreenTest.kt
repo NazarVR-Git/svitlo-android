@@ -2,9 +2,11 @@ package ua.svitlo.app
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -16,9 +18,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.Duration
 import java.time.Instant
 
 @RunWith(RobolectricTestRunner::class)
@@ -27,6 +31,33 @@ import java.time.Instant
 class ScheduleScreenTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun manualRefreshShowsProgressThenAnErrorWhenNoFeedIsAvailable() {
+        val activity = compose.activity
+        val app = activity.application
+        val store = DeviceStore(app)
+        val place = Place("test", "Дім", "luhansk", "leo", "1.1")
+        store.places(listOf(place))
+        val model = SvitloModel(app)
+        compose.runOnUiThread {
+            activity.setContent {
+                SvitloTheme(Appearance.Dark) {
+                    SvitloApp(model, model.ui.collectAsState().value, Instant.now())
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Оновити графіки").performClick()
+        compose.waitUntil(timeoutMillis = 3000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            model.ui.value.pending.isEmpty()
+        }
+        compose.onNodeWithText("Оновлюємо…").assertIsDisplayed()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
+        compose.onNodeWithText("Не вдалося оновити").assertIsDisplayed()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(3))
+        compose.onNodeWithText("Не вдалося оновити").assertDoesNotExist()
+    }
 
     @Test
     fun scheduleDetailsShowTodaysIntervalsAndAnUnpublishedTomorrow() {

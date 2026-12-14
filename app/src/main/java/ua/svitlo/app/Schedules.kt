@@ -69,6 +69,13 @@ internal data class ScheduleSnapshot(
 ) {
     fun forDate(date: LocalDate) = forecasts.firstOrNull { it.date == date }
 
+    // Keep the charts day-sized. A continuous period can end on the next chart.
+    fun periodEnd(day: DayForecast, slot: TimeSlot): Int {
+        if (slot.end != MinutesPerDay || slot.kind == SlotKind.Unknown) return slot.end
+        val next = forDate(day.date.plusDays(1))?.current(0)
+        return if (next?.kind == slot.kind) MinutesPerDay + next.end else slot.end
+    }
+
     fun hasEmergency(now: Instant) =
         emergencyAt?.let { Duration.between(it, now) <= FreshnessWindow } == true
 }
@@ -81,6 +88,11 @@ internal data class SourceReading(
 )
 
 internal fun ZonedDateTime.minuteOfDay() = hour * 60 + minute
+
+internal fun kyivInstant(date: LocalDate, minute: Int): Instant =
+    date.atStartOfDay().plusMinutes(minute.toLong()).atZone(KyivZone).toInstant()
+
+internal fun periodEndText(end: Int) = clockTime(if (end > MinutesPerDay) end - MinutesPerDay else end)
 
 internal fun clockTime(minute: Int): String =
     (minute / 60).toString().padStart(2, '0') + ":" + (minute % 60).toString().padStart(2, '0')
@@ -241,14 +253,20 @@ internal fun chooseSchedule(
     val candidates = readings.flatMap { it.forecasts }
     val days = listOf(today, today.plusDays(1)).mapNotNull { date ->
         val options = candidates.filter { it.date == date }
+        val cached = previous?.forDate(date)?.copy(markedStale = true)
         options.firstOrNull { !it.isStale(now) }
-            ?: options.maxByOrNull { it.checkedAt }
-            ?: previous?.forDate(date)?.copy(markedStale = true)
+            ?: (options + listOfNotNull(cached)).maxByOrNull { it.checkedAt }
     }
     val fresh = readings.filter { !it.markedStale && Duration.between(it.checkedAt, now) <= FreshnessWindow }
     val emergency = fresh.filter { it.emergency }.maxOfOrNull { it.checkedAt }
         ?: previous?.emergencyAt?.takeIf { fresh.isEmpty() }
-    return ScheduleSnapshot(days, emergency, readings.maxOfOrNull { it.checkedAt } ?: previous?.lastChecked,
+    // Keep yesterday's boundary during the reminder grace period. Otherwise syncing
+    // at 00:01 can turn an ongoing outage into a second midnight outage alert.
+    val boundary = previous?.forDate(today.minusDays(1))?.takeIf {
+        now < today.atStartOfDay(KyivZone).toInstant().plusSeconds(900) &&
+            it.current(MinutesPerDay - 1)?.kind == SlotKind.Off
+    }
+    return ScheduleSnapshot(days + listOfNotNull(boundary), emergency, readings.maxOfOrNull { it.checkedAt } ?: previous?.lastChecked,
         failed = readings.isEmpty() && networkFailure)
 }
 

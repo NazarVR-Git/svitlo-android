@@ -52,8 +52,10 @@ class ReminderReceiver : BroadcastReceiver() {
         val app = context.applicationContext
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (intent.action == ReminderAction) ReminderRuntime.reconcile(app, rearm = true)
-                else {
+                if (intent.action == ReminderAction) {
+                    ReminderRuntime.reconcile(app, rearm = true)
+                    WidgetRuntime.refresh(app)
+                } else {
                     ReminderRuntime.configure(app, rearm = true)
                     WidgetRuntime.refresh(app, rearm = true)
                 }
@@ -91,13 +93,13 @@ internal object ReminderRuntime {
         val record = context.getSharedPreferences("svitlo_alarms", Context.MODE_PRIVATE)
         val scheduled = record.getBoolean("backgroundRefresh", false)
         val enabled = backgroundPlaces(context, store).isNotEmpty()
-        if (enabled && (!scheduled || rearm)) {
+        if (enabled) {
             val job = PeriodicWorkRequestBuilder<ScheduleUpdateWorker>(15, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(ScheduleWork, ExistingPeriodicWorkPolicy.KEEP, job)
             record.edit().putBoolean("backgroundRefresh", true).apply()
-        } else if (!enabled && scheduled) {
+        } else if (scheduled) {
             WorkManager.getInstance(context).cancelUniqueWork(ScheduleWork)
             record.edit().remove("backgroundRefresh").apply()
         }
@@ -172,7 +174,7 @@ internal object ReminderRuntime {
         } else {
             val exact = canSchedulePrecisely(context)
             if (scheduledTime != nextTime || exact != record.getBoolean("exact", false) || rearm) {
-                val usedExact = arm(system, nextTime, pending, exact)
+                val usedExact = armScheduleAlarm(system, AlarmManager.RTC_WAKEUP, nextTime, pending, exact)
                 edit.putLong("armedAt", nextTime).putBoolean("exact", usedExact)
             }
         }
@@ -184,20 +186,6 @@ internal object ReminderRuntime {
         return record.getStringSet("delivered", emptySet()).orEmpty().filterTo(mutableSetOf()) { entry ->
             (entry.substringAfterLast('|').toLongOrNull() ?: 0L) >= cutoff
         }
-    }
-
-    @SuppressLint("ScheduleExactAlarm")
-    private fun arm(manager: AlarmManager, time: Long, intent: PendingIntent, exact: Boolean): Boolean {
-        if (exact) {
-            try {
-                manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
-                return true
-            } catch (_: SecurityException) {
-                // Android can revoke access between the check and the scheduling call.
-            }
-        }
-        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, intent)
-        return false
     }
 
     @SuppressLint("MissingPermission")
@@ -248,7 +236,11 @@ internal object ReminderRuntime {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, kind.channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
+            .setContentTitle(when (kind) {
+                ReminderKind.Outage -> "🔴 $title"
+                ReminderKind.Restoration -> "🟢 $title"
+                else -> title
+            })
             .setContentText(text)
             .setSubText(placeName.takeIf { time != null })
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -263,4 +255,20 @@ internal object ReminderRuntime {
             false
         }
     }
+}
+
+@SuppressLint("ScheduleExactAlarm")
+internal fun armScheduleAlarm(
+    manager: AlarmManager, type: Int, time: Long, intent: PendingIntent, exact: Boolean,
+): Boolean {
+    if (exact) {
+        try {
+            manager.setExactAndAllowWhileIdle(type, time, intent)
+            return true
+        } catch (_: SecurityException) {
+            // Access may be revoked between the check and scheduling.
+        }
+    }
+    manager.setAndAllowWhileIdle(type, time, intent)
+    return false
 }
